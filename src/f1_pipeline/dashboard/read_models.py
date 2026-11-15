@@ -37,6 +37,12 @@ class SeasonCatalog:
 
 
 @dataclass(frozen=True)
+class F15SeasonData:
+    sessions: pd.DataFrame
+    results: pd.DataFrame
+
+
+@dataclass(frozen=True)
 class SessionBundle:
     session_key: int
     status: str
@@ -463,6 +469,62 @@ def load_season_results(
     return pd.concat(frames, ignore_index=True).drop_duplicates(
         ["session_id", "driver_number"], keep="last"
     )
+
+
+def load_f1_5_season(
+    catalog: SeasonCatalog,
+    *,
+    manifest_dir: Path | None = None,
+) -> F15SeasonData:
+    kinds = catalog.sessions["session_name"].str.strip().str.casefold()
+    sessions = catalog.sessions.loc[
+        catalog.sessions["status"].eq("completed") & kinds.isin(("race", "sprint"))
+    ].sort_values("scheduled_start_utc").copy()
+    sessions["session_kind"] = kinds.loc[sessions.index]
+    sessions["data_status"] = "unavailable"
+    result_columns = ["session_id", "driver_number", "position", "dnf", "dns", "dsq"]
+    roster_columns = ["driver_number", "full_name", "team_name"]
+    endpoints = ("session_result", "drivers")
+    frames = []
+    for session in sessions.itertuples():
+        try:
+            bundle = load_session_bundle(
+                source_session_key(session.session_id), endpoints, manifest_dir=manifest_dir
+            )
+        except (DashboardDataError, OSError):
+            continue
+        results, roster = (bundle.frames[endpoint] for endpoint in endpoints)
+        if (
+            results.empty
+            or not set(result_columns).issubset(results)
+            or not set(roster_columns).issubset(roster)
+            or not results["session_id"].eq(session.session_id).fillna(False).all()
+            or results["driver_number"].isna().any()
+            or results["driver_number"].duplicated().any()
+        ):
+            continue
+        roster = roster.loc[
+            roster["driver_number"].isin(results["driver_number"]), roster_columns
+        ].drop_duplicates()
+        if roster["driver_number"].duplicated().any():
+            continue
+        results = results[result_columns].merge(roster, on="driver_number", how="left")
+        if not results["team_name"].astype("string").str.strip().fillna("").ne("").all():
+            continue
+
+        results["session_kind"] = session.session_kind
+        frames.append(results)
+        endpoint_statuses = {bundle.manifest["endpoints"][key]["status"] for key in endpoints}
+        sessions.at[session.Index, "data_status"] = (
+            "stale" if "stale" in endpoint_statuses or bundle.status == "stale" else "available"
+        )
+    if frames:
+        results = pd.concat(frames, ignore_index=True)
+    else:
+        results = pd.DataFrame(columns=[
+            *result_columns, "full_name", "team_name", "session_kind"
+        ])
+    return F15SeasonData(sessions, results)
 
 
 def load_starting_grids(

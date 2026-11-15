@@ -14,6 +14,7 @@ Sources used:
 ## Verification
 
 - Race results, standings, wins, podiums, and teammate comparisons.
+- F1.5 Grand Prix and Sprint results with custom team and driver exclusions.
 - Teammate comparisons with overall, Dry, and Wet values and qualifying/race head-to-head; Sprint and Sprint Qualifying count as race and qualifying. Wet requires observed rain, a recorded intermediate/wet stint, or an explicit wet-weather race-control message; forecasts are excluded.
 - Lap pace and tyre-stint analysis, including OpenF1/FastF1 comparisons.
 - Forecast versus observed track weather.

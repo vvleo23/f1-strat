@@ -17,6 +17,7 @@ from f1_pipeline.analysis.teammate_comparison import (
     driver_comparison_metrics,
     session_conditions,
 )
+from f1_pipeline.dashboard.f1_5_results import render_f1_5_results
 from f1_pipeline.dashboard.job_client import JobServiceError, get_job, submit_job
 from f1_pipeline.dashboard.admin_panel import render_admin_panel
 from f1_pipeline.dashboard.qualifying_prediction import render_qualifying_prediction
@@ -2077,10 +2078,12 @@ def _season_analysis(season: int, catalog: SeasonCatalog) -> None:
 
 def _dashboard(seasons: tuple[int, ...]) -> None:
     st.title("Analysis Dashboard")
-    season_column, refresh_column, admin_column, _ = st.columns(
-        [1, 1.2, 1.4, 6.4], gap="small", vertical_alignment="bottom"
+    season_column, refresh_column, admin_column, f1_5_column, _ = st.columns(
+        [1, 1.2, 1.4, 1.2, 5.2], gap="small", vertical_alignment="bottom"
     )
-    season = int(season_column.selectbox("Season", seasons))
+    season = int(season_column.selectbox(
+        "Season", seasons, key="dashboard_season", persist_state="session"
+    ))
     if refresh_column.button(
         "Refresh local status",
         icon=":material/refresh:",
@@ -2091,6 +2094,10 @@ def _dashboard(seasons: tuple[int, ...]) -> None:
         st.rerun()
     if admin_column.button("Pipeline activity", use_container_width=True):
         st.session_state["view"] = "admin"
+        st.rerun()
+    if f1_5_column.button("F1.5 results", width="stretch"):
+        st.session_state["view"] = "f1_5"
+        st.session_state["f1_5_season"] = season
         st.rerun()
     try:
         catalog = catalog_for(season)
@@ -2111,6 +2118,17 @@ def main() -> None:
     seasons = available_seasons()
     if not seasons:
         st.error("No validated season data is available.")
+        return
+    if st.session_state.get("view") == "f1_5":
+        st.title("F1.5 results")
+        if st.button("Back to dashboard"):
+            st.session_state["view"] = "dashboard"
+            st.rerun()
+        season = int(st.selectbox("Season", seasons, key="f1_5_season", width=180))
+        try:
+            render_f1_5_results(catalog_for(season))
+        except DashboardDataError as exc:
+            st.error(str(exc))
         return
     if st.session_state.get("view") == "replay":
         season = int(st.session_state.get("replay_season", seasons[0]))
