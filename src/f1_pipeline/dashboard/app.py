@@ -17,6 +17,7 @@ from f1_pipeline.analysis.teammate_comparison import (
     driver_comparison_metrics,
     session_conditions,
 )
+from f1_pipeline.dashboard.championship_positions import render_final_position_ranges
 from f1_pipeline.dashboard.f1_5_results import render_f1_5_results
 from f1_pipeline.dashboard.job_client import JobServiceError, get_job, submit_job
 from f1_pipeline.dashboard.admin_panel import render_admin_panel
@@ -2041,6 +2042,8 @@ def _season_analysis(season: int, catalog: SeasonCatalog) -> None:
                     "Points": st.column_config.NumberColumn(width="small"),
                 },
             )
+
+    render_final_position_ranges(catalog, driver_directory_for(season))
 
     st.markdown("### Standings progression")
     st.caption(

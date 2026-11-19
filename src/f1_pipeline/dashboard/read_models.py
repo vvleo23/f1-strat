@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
@@ -408,6 +409,49 @@ def load_latest_standings(
             ).frames[endpoint]
         except DashboardDataError:
             continue
+    return pd.DataFrame()
+
+
+def load_scoring_standings(
+    catalog: SeasonCatalog,
+    calendar: pd.DataFrame,
+    endpoint: str,
+    as_of: pd.Timestamp,
+) -> pd.DataFrame:
+    entry_columns = {
+        "championship_drivers": "driver_number",
+        "championship_teams": "team_name",
+    }
+    entry = entry_columns[endpoint]
+    required = {entry, "session_id", "available_at", "position_current", "points_current"}
+    completed = calendar.loc[calendar["scheduled_end_utc"].le(as_of)]
+    for session in completed.iloc[::-1].itertuples():
+        try:
+            frame = load_session_bundle(
+                source_session_key(session.session_id),
+                (endpoint,),
+                manifest_dir=catalog.manifest_path.parent,
+            ).frames[endpoint]
+        except (DashboardDataError, OSError):
+            continue
+        if (
+            frame.empty
+            or not required.issubset(frame)
+            or frame[entry].isna().any()
+            or frame[entry].duplicated().any()
+            or not frame["session_id"].eq(session.session_id).fillna(False).all()
+        ):
+            continue
+        available_at = pd.to_datetime(frame["available_at"], utc=True, errors="coerce")
+        positions = pd.to_numeric(frame["position_current"], errors="coerce")
+        points = pd.to_numeric(frame["points_current"], errors="coerce")
+        if (
+            available_at.between(session.scheduled_end_utc, as_of).fillna(False).all()
+            and positions.isin(range(1, len(frame) + 1)).all()
+            and points.notna().all()
+            and all(math.isfinite(value) for value in points)
+        ):
+            return frame.assign(position_current=positions.astype(int), points_current=points)
     return pd.DataFrame()
 
 
