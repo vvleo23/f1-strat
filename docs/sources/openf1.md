@@ -19,6 +19,7 @@ Scope: Drafting and structuring source and interface documentation; English doma
 | `starting_grid` | official race grid and qualifying lap duration, queried with the Qualifying session key | Grid-to-finish comparison, joined to Race by meeting |
 | `weather` | timestamped measurements | Session-weather observations |
 | `race_control` | flags, categories, messages | Replay and track status |
+| `team_radio` | selected audio URLs, timestamps, driver numbers | Optional Re-Live highlights |
 | `location` | timestamped `x`, `y`, `z` | Vehicle movement and local centerline |
 | `session_result`, `championship_drivers`, `championship_teams` | results, points, gaps, rank | Session results, latest standings, wins, and podium summaries |
 
@@ -37,6 +38,8 @@ OpenF1 `circuit_key` is the stable join to a reviewed or uniquely auto-verified 
 - Immutable content-addressed Raw Parquet snapshots plus compatible latest paths under `data/raw/`
 
 Historical jobs therefore avoid relying on anonymous access during live windows. Scheduled Core ingestion runs at `T+1 h` and retries incomplete sessions at `T+5 h`. Existing valid endpoint snapshots are reused during the retry. Authentication and live access are outside Pipeline and Dashboard V1.
+
+Team radio is sparse. The endpoint supplies recording timestamps and audio URLs. We record when each MP3 was actually retrieved. Re-Live uses that observed availability and offers later clips in the post-session archive. Individual audio downloads use a fixed source host, bounded time and size, and per-clip manifest status.
 
 Both offsets are relative to the planned session end, so the second scheduled attempt is four hours after the first. The one-hour buffer exceeds the documented 30-minute post-session live window, but delayed sessions or another live session can still block requests. Watch mode refreshes the calendar at each known wake-up and records fallback to a local calendar if refresh fails. It does not continuously track schedule changes.
 

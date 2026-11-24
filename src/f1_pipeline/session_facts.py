@@ -21,6 +21,7 @@ FACT_NAMES = {
     "pit": "pit_stop",
     "stints": "stint",
     "race_control": "race_control_event",
+    "team_radio": "team_radio_clip",
     "weather": "weather_observation",
     "starting_grid": "starting_grid",
     "session_result": "session_result",
@@ -144,9 +145,10 @@ def _finalize(
     source_keys: list[str],
     event_time: pd.Series,
     availability_basis: str = "simulated_event_time",
+    available_at: pd.Timestamp | None = None,
 ) -> pd.DataFrame:
     result["event_time"] = event_time
-    result["available_at"] = event_time
+    result["available_at"] = available_at if available_at is not None else event_time
     if availability_basis == "simulated_event_time":
         result["availability_basis"] = event_time.map(
             lambda value: "unavailable" if pd.isna(value) else availability_basis
@@ -421,6 +423,18 @@ def normalize_session_fact(
             fact_name=fact_name,
             source_keys=["session_id", "driver_number", "stint_number"],
             event_time=pd.to_datetime(event_time, utc=True),
+        )
+
+    if endpoint == "team_radio":
+        result["recording_url"] = _text(frame, "recording_url")
+        result["source_event_time"] = _timestamp(frame, "date")
+        return fact_name, _finalize(
+            result,
+            fact_name=fact_name,
+            source_keys=["session_id", "driver_number", "source_event_time", "recording_url"],
+            event_time=result["source_event_time"],
+            availability_basis="observed_retrieval",
+            available_at=retrieved_at,
         )
 
     if endpoint == "race_control":

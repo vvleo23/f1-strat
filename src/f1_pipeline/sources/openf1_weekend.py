@@ -26,6 +26,7 @@ from f1_pipeline.sources.openf1 import (
     session_cache_path,
     write_latest_parquet,
 )
+from f1_pipeline.sources.team_radio import archive_team_radio
 
 ENDPOINTS = (
     "sessions",
@@ -36,6 +37,7 @@ ENDPOINTS = (
     "pit",
     "stints",
     "race_control",
+    "team_radio",
     "weather",
     "location",
     "starting_grid",
@@ -78,7 +80,7 @@ CORE_OPTIONAL_BY_SESSION_TYPE = {
 }
 REPLAY_REQUIRED = frozenset({"position", "location"})
 REPLAY_OPTIONAL = frozenset({"intervals", "pit", "race_control"})
-ALLOW_EMPTY = frozenset({"intervals", "pit", "race_control", "starting_grid"})
+ALLOW_EMPTY = frozenset({"intervals", "pit", "race_control", "starting_grid", "team_radio"})
 EMPTY_ON_404 = frozenset({"starting_grid"})
 REQUIRED_COLUMNS = {
     "sessions": {"session_key", "meeting_key", "session_name", "date_start"},
@@ -89,6 +91,7 @@ REQUIRED_COLUMNS = {
     "pit": {"session_key", "driver_number", "date", "lap_number"},
     "stints": {"session_key", "driver_number", "stint_number", "lap_start", "compound"},
     "race_control": {"session_key", "date", "message"},
+    "team_radio": {"session_key", "driver_number", "date", "recording_url"},
     "weather": {"session_key", "date"},
     "location": {"session_key", "driver_number", "date", "x", "y", "z"},
     "starting_grid": {"session_key", "meeting_key", "driver_number", "position"},
@@ -117,6 +120,7 @@ KEY_COLUMNS = {
     "pit": ("session_key", "driver_number", "date"),
     "stints": ("session_key", "driver_number", "stint_number"),
     "race_control": ("session_key", "date", "message"),
+    "team_radio": ("session_key", "driver_number", "date", "recording_url"),
     "weather": ("session_key", "date"),
     "location": ("session_key", "driver_number", "date"),
     "starting_grid": ("session_key", "driver_number"),
@@ -133,6 +137,7 @@ DATETIME_COLUMNS = {
     "pit": ("date",),
     "stints": (),
     "race_control": ("date",),
+    "team_radio": ("date",),
     "weather": ("date",),
     "location": ("date",),
     "starting_grid": (),
@@ -156,6 +161,7 @@ NUMERIC_COLUMNS = {
         "tyre_age_at_start",
     ),
     "race_control": ("session_key", "driver_number", "lap_number", "sector"),
+    "team_radio": ("session_key", "driver_number"),
     "weather": (
         "session_key",
         "air_temperature",
@@ -209,6 +215,7 @@ REQUIRED_NON_NULL = {
     "pit": ("session_key", "driver_number", "date", "lap_number"),
     "stints": ("session_key", "driver_number", "stint_number", "lap_start"),
     "race_control": ("session_key", "date", "message"),
+    "team_radio": ("session_key", "driver_number", "date", "recording_url"),
     "weather": ("session_key", "date"),
     "location": ("session_key", "driver_number", "date", "x", "y", "z"),
     "starting_grid": ("session_key", "meeting_key", "driver_number", "position"),
@@ -284,13 +291,15 @@ def plan_weekend_sessions(
         )
         required = CORE_BY_SESSION_TYPE[normalized_type]
         optional = CORE_OPTIONAL_BY_SESSION_TYPE[normalized_type]
-        if purpose == "replay":
+        if purpose == "team_radio":
+            required, optional = frozenset({"team_radio"}), frozenset()
+        elif purpose == "replay":
             required = required | REPLAY_REQUIRED
-            optional = optional | REPLAY_OPTIONAL
+            optional = optional | REPLAY_OPTIONAL | {"team_radio"}
         elif purpose == "weekend_complete_v1":
             if normalized_type in {"sprint", "race"}:
                 required = required | REPLAY_REQUIRED
-                optional = optional | REPLAY_OPTIONAL
+                optional = optional | REPLAY_OPTIONAL | {"team_radio"}
         elif purpose == "race_strategy" and normalized_type in {"sprint", "race"}:
             required = required | REPLAY_REQUIRED
             optional = optional | REPLAY_OPTIONAL
@@ -456,6 +465,8 @@ def _load_endpoint(
             {"session_key": session_key},
             treat_404_as_empty=endpoint in EMPTY_ON_404,
         )
+        if endpoint == "team_radio":
+            retrieved_at = datetime.now(timezone.utc)
         frame = make_parquet_safe(
             endpoint,
             pd.DataFrame(payload, columns=sorted(REQUIRED_COLUMNS[endpoint]))
@@ -472,7 +483,7 @@ def _load_endpoint(
     latest = session_cache_path(session_key, endpoint)
     if raw_dir != RAW_DATA_DIR:
         latest = raw_dir / latest.name
-    if status == "available":
+    if status == "available" and not (endpoint == "team_radio" and frame.empty and latest.exists()):
         write_latest_parquet(frame, latest)
     return frame, {
         "status": status,
@@ -590,6 +601,11 @@ def ingest_session(
             result["silver_path"] = _relative(fact_path)
             result["silver_sha256"] = sha256(fact_path)
             result["silver_row_count"] = len(facts)
+            if endpoint == "team_radio":
+                failures = archive_team_radio(facts, curated_dir, session_key)
+                result["audio_failures"] = failures
+                if failures:
+                    result["status"] = "partial"
         except (SessionFactError, OSError, ValueError, TypeError) as exc:
             result["status"] = "unavailable"
             result["error"] = f"Silver transformation failed: {exc}"
@@ -604,6 +620,7 @@ def ingest_session(
                     "raw_sha256": result.get("raw_sha256"),
                     "silver_sha256": result.get("silver_sha256"),
                     "retrieved_at": result.get("retrieved_at"),
+                    **({"audio_failures": result["audio_failures"]} if "audio_failures" in result else {}),
                 }
                 for name, result in endpoint_results.items()
             },

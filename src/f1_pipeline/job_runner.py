@@ -26,6 +26,7 @@ JOB_PURPOSES = frozenset(
         "weekend",
         "weekend_complete_v1",
         "replay",
+        "team_radio",
         "qualifying_prediction",
         "race_strategy",
     }
@@ -67,7 +68,7 @@ class WeekendJobIntent:
         if self.meeting_key <= 0:
             raise JobRunnerError("Meeting key must be positive.")
         if (
-            purpose in {"forecast", "replay", "qualifying_prediction", "race_strategy"}
+            purpose in {"forecast", "replay", "team_radio", "qualifying_prediction", "race_strategy"}
             and self.target_session_key is None
         ):
             raise JobRunnerError(f"{purpose} jobs require a target session key.")

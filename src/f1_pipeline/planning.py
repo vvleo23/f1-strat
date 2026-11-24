@@ -13,6 +13,7 @@ PURPOSES = (
     "weekend",
     "weekend_complete_v1",
     "replay",
+    "team_radio",
     "qualifying_prediction",
     "race_strategy",
 )
@@ -99,7 +100,7 @@ def plan_sessions_for_purpose(
             if (_timestamp(session, "scheduled_start_utc") or cut_time) >= cut_time
         ]
         target = upcoming[0] if upcoming else (qualifying[-1] if qualifying else None)
-    elif normalized_purpose in {"replay", "race_strategy"}:
+    elif normalized_purpose in {"replay", "race_strategy", "team_radio"}:
         races = [
             session
             for session in ordered
@@ -133,9 +134,10 @@ def plan_sessions_for_purpose(
 
     if normalized_purpose == "forecast":
         selected = []
-    elif normalized_purpose == "replay":
+    elif normalized_purpose in {"replay", "team_radio"}:
         if not completed_by_cut(target):
-            raise SessionPlanningError("Replay requires a completed target session.")
+            label = "Replay" if normalized_purpose == "replay" else "Team radio"
+            raise SessionPlanningError(f"{label} requires a completed target session.")
         selected = [target]
     elif normalized_purpose == "qualifying_prediction":
         target_start = _timestamp(target, "scheduled_start_utc")
