@@ -18,6 +18,7 @@ from f1_pipeline.dashboard.read_models import (
 )
 from f1_pipeline.dashboard.re_live_component import render_re_live
 from f1_pipeline.dashboard.replay_service import build_replay_view, replay_decision_time
+from f1_pipeline.dashboard.team_radio import render_radio_archive, replay_radio
 from f1_pipeline.temporal import TemporalCutError, cut_facts
 
 REPLAY_CACHE_VERSION = 6
@@ -29,7 +30,7 @@ def replay_for(
         season: int,
         meeting_key: int,
         circuit_id: str,
-        focus_driver: int,
+        focus_driver: int | None,
         decision_time: str,
         pit_loss_seconds: float | None,
         vsc_pit_loss_seconds: float | None,
@@ -283,7 +284,7 @@ def _replay_styles() -> None:
 
 def _return_to_dashboard() -> None:
     st.session_state["view"] = "dashboard"
-    for key in ("replay_session_key", "replay_focus_driver", "replay_job_id"):
+    for key in ("replay_session_key", "replay_focus_driver", "replay_job_id", "replay_radio_archive"):
         st.session_state.pop(key, None)
 
 
@@ -327,8 +328,12 @@ def render_session_replay(catalog: SeasonCatalog, session_key: int) -> None:
         st.error("The session end time is unavailable.")
         return
     focus_driver = st.session_state.get("replay_focus_driver")
-    if focus_driver is None:
-        st.error("No focus driver was selected for Re-Live.")
+    roster = session_silver(session_key, "drivers")
+    if st.session_state.get("replay_radio_archive") == "open":
+        if st.button("Back to replay"):
+            st.session_state["replay_radio_archive"] = "returned"
+            st.rerun()
+        render_radio_archive(session_key, roster, focus_driver)
         return
     try:
         pit_loss = load_pit_loss(
@@ -346,7 +351,7 @@ def render_session_replay(catalog: SeasonCatalog, session_key: int) -> None:
             catalog.season,
             source_meeting_key(selected["meeting_id"]),
             str(meeting["circuit_id"]),
-            int(focus_driver),
+            focus_driver,
             decision_time.isoformat(),
             pit_loss.seconds if pit_loss is not None else None,
             pit_loss.vsc_seconds if pit_loss is not None else None,
@@ -362,12 +367,19 @@ def render_session_replay(catalog: SeasonCatalog, session_key: int) -> None:
     pits = _cut(session_silver(session_key, "pit"), decision_time)
     forecasts = forecast_for(session_key)
     try:
-        strategy = load_race_strategy(session_key, int(focus_driver))
+        strategy = load_race_strategy(session_key, focus_driver) if focus_driver is not None else None
     except DashboardDataError as exc:
         st.warning(f"Strategy data is incomplete: {exc}")
         strategy = None
+    teams = roster.reindex(columns=["driver_number", "team_name"]).drop_duplicates("driver_number")
+    focus_team = teams.set_index("driver_number")["team_name"].get(focus_driver)
     payload = {
         **view.payload,
+        "focus_driver": focus_driver,
+        "focus_acronym": view.payload["focus_acronym"] if focus_driver is not None else None,
+        "focus_team": str(focus_team) if pd.notna(focus_team) and focus_team else None,
+        "start_at_end": st.session_state.pop("replay_radio_archive", None) == "returned",
+        "team_radio": replay_radio(session_key, roster, decision_time),
         "meeting": {
             "name": str(meeting.get("meeting_name") or "Race Re-Live"),
             "location": str(meeting.get("location") or country_name),
@@ -404,8 +416,12 @@ def render_session_replay(catalog: SeasonCatalog, session_key: int) -> None:
             else "unavailable"
         ),
     }
+    def open_radio_archive() -> None:
+        st.session_state["replay_radio_archive"] = "open"
+
     render_re_live(
         payload,
-        key=f"re_live_{session_key}_{int(focus_driver)}_v{REPLAY_CACHE_VERSION}",
+        key=f"re_live_{session_key}_{focus_driver}_v{REPLAY_CACHE_VERSION}",
         on_back=_return_to_dashboard,
+        on_radio_archive=open_radio_archive,
     )

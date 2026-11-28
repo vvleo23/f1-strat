@@ -7,6 +7,8 @@ from typing import Any
 
 import streamlit as st
 
+from f1_pipeline.dashboard.replay_radio_component import RADIO_JS
+
 HTML = """
 <div class="relive-shell">
   <header class="topbar">
@@ -58,6 +60,19 @@ HTML = """
         <div class="strategy-plan"></div>
         <div class="strategy-reason"></div>
         <div class="strategy-actual"></div>
+      </section>
+      <section class="radio-panel" aria-label="Team radio">
+        <div class="events-title"><span>Team radio</span><button class="radio-archive" type="button" hidden>Post-session radio</button></div>
+        <div class="radio-controls">
+          <label>Filter <select class="radio-filter"><option value="all">All drivers</option><option value="team">Driver and team</option><option value="driver">Driver only</option></select></label>
+          <label><input class="radio-auto" type="checkbox"> Auto radio</label>
+          <button class="radio-mute" type="button" aria-pressed="false">Mute</button>
+          <button class="radio-skip" type="button" disabled>Skip</button>
+          <label>Volume <input class="radio-volume" type="range" min="0" max="1" step="0.05" value="0.65"></label>
+        </div>
+        <div class="radio-status" role="status"></div>
+        <div class="radio-clips"></div>
+        <audio class="radio-audio" preload="none"></audio>
       </section>
       <div class="events-title"><span>Race Control</span><span class="event-count"></span></div>
       <div class="events"></div>
@@ -142,7 +157,22 @@ button { font: inherit; }
 .pit-link { fill: none; stroke: #8fd8ff; stroke-dasharray: .025 .025; stroke-linecap: round; stroke-width: .018; }
 .projection-copy { position: absolute; right: 12px; bottom: 12px; max-width: 280px; padding: 7px 9px; border: 1px solid rgba(143, 216, 255, .35); border-radius: 7px; background: rgba(7, 15, 22, .82); color: #bceaff; font-size: 10px; text-align: right; }
 .geometry-label { position: absolute; left: 12px; bottom: 12px; color: #727d8b; font-size: 9px; }
-.right-panel { display: grid; grid-template-rows: 226px 42px minmax(0, 1fr); }
+.right-panel { display: flex; flex-direction: column; }
+.right-panel > .strategy-card { flex: 0 0 226px; }
+.right-panel > .events-title { flex: 0 0 42px; }
+.right-panel > .events { flex: 1 1 175px; }
+.radio-panel { flex: 1 1 230px; min-height: 0; display: flex; flex-direction: column; }
+.radio-panel button, .radio-panel select { border: 1px solid #343c49; border-radius: 5px; background: #161b24; color: #eef3f8; padding: 3px 6px; cursor: pointer; font-size: 11px; }
+.radio-panel button:disabled { opacity: .5; cursor: default; }
+.radio-controls { padding: 7px 10px 4px; display: flex; gap: 5px 8px; align-items: center; flex-wrap: wrap; font-size: 11px; color: #c9d0da; }
+.radio-controls label { display: inline-flex; gap: 4px; align-items: center; }
+.radio-volume { width: 55px; accent-color: #4eb8eb; }
+.radio-status { padding: 0 10px; color: #8fd8ff; font-size: 11px; }
+.radio-clips { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 10px; }
+.radio-clip { padding: 5px 0; border-top: 1px solid #232a34; font-size: 11px; color: #c9d0da; }
+.radio-clip > span { margin-left: 6px; }
+.radio-transcript { padding-top: 4px; line-height: 1.4; color: #eef3f8; white-space: pre-wrap; overflow-wrap: anywhere; }
+.radio-transcript small { color: #a4b0bf; }
 .strategy-card { overflow: hidden; padding: 11px 12px; border-bottom: 1px solid #292f39; background: #111720; }
 .strategy-heading { display: flex; align-items: center; justify-content: space-between; color: #9aa4b2; font-size: 10px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
 .strategy-state { border-radius: 999px; padding: 2px 6px; background: #26303d; color: #b8c2cf; font-size: 8px; }
@@ -175,7 +205,7 @@ button { font: inherit; }
 @media (max-width: 1450px) { .dashboard-grid { grid-template-columns: 250px minmax(520px, 1fr) 285px; } .topbar { grid-template-columns: 105px 230px minmax(0, 1fr); } }
 """
 
-JS = """
+JS = RADIO_JS + """
 const mounted = new WeakMap()
 
 export default function(component) {
@@ -225,6 +255,14 @@ export default function(component) {
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   const timeline = query('.timeline')
   const playButton = query('.play')
+  const radio = mountRadio({query, data, escapeHtml, formatTime, isPlaying: () => playing})
+  const archiveButton = query('.radio-archive')
+  archiveButton.onclick = () => {
+    if (currentTime < endTime) return
+    radio.clear()
+    setTriggerValue('radio_archive', Date.now())
+  }
+  query('.strategy-card').hidden = data.focus_driver == null
   const trackButton = query('[data-view="track"]')
   timeline.max = String(Math.max(1, Math.round((endTime - startTime) / 1000)))
   query('.event-name').textContent = data.meeting?.name || 'Race Re-Live'
@@ -347,7 +385,7 @@ export default function(component) {
       fragments.push(`<g transform="translate(${point[0]} ${point[1]})"><circle r="${focus ? '.052' : '.039'}" fill="${escapeHtml(colour)}" stroke="${pitting ? '#ffe182' : focus ? '#8fd8ff' : '#050608'}" stroke-width="${pitting || focus ? '.018' : '.011'}"/><text y="-.055" text-anchor="middle" fill="#f4f7fb" font-size=".052" font-weight="800" paint-order="stroke" stroke="#080a0e" stroke-width=".014">${escapeHtml(car[1])}</text></g>`)
     }
     query('.cars-layer').innerHTML = fragments.join('')
-    drawProjection(from, to, selected, focusProgress, fraction)
+    if (data.focus_driver != null) drawProjection(from, to, selected, focusProgress, fraction)
   }
 
   function drawProjection(frame, nextFrame, selected, focusProgress, fraction) {
@@ -443,7 +481,8 @@ export default function(component) {
   function renderSummary(frame, time) {
     const status = String(frame.status || 'UNKNOWN')
     const statusClass = ['SC', 'VSC'].includes(status) ? ' neutralized' : ['RED', 'STOPPED'].includes(status) ? ' stopped' : ''
-    query('.race-summary').innerHTML = `<div class="race-live"><span class="lap">Lap ${escapeHtml(frame.lap)}</span><span class="status${statusClass}">${escapeHtml(status)}</span></div><div class="focus-copy">Following ${escapeHtml(data.focus_acronym || data.focus_driver)} · ${escapeHtml(formatTime(time))}</div>`
+    const viewing = data.focus_driver == null ? 'All drivers' : `Following ${data.focus_acronym || data.focus_driver}`
+    query('.race-summary').innerHTML = `<div class="race-live"><span class="lap">Lap ${escapeHtml(frame.lap)}</span><span class="status${statusClass}">${escapeHtml(status)}</span></div><div class="focus-copy">${escapeHtml(viewing)} · ${escapeHtml(formatTime(time))}</div>`
   }
 
   function latestObservation(time) {
@@ -607,18 +646,21 @@ export default function(component) {
       renderPositions(frames[index], currentTime)
       renderWeather(currentTime)
       renderEvents(currentTime)
-      renderStrategy(currentTime)
+      if (data.focus_driver != null) renderStrategy(currentTime)
+      radio.render(currentTime)
       panelFrameIndex = index
       lastPanelSecond = second
     }
     timeline.value = String(Math.round((currentTime - startTime) / 1000))
     query('.clock').textContent = formatTime(currentTime)
+    archiveButton.hidden = currentTime < endTime
   }
 
   function tick(wallTime) {
     if (!playing) return
     if (lastWallTime == null) lastWallTime = wallTime
-    const nextTime = currentTime + (wallTime - lastWallTime) * speed
+    const targetTime = Math.min(endTime, currentTime + (wallTime - lastWallTime) * (radio.slow() ? 1 : speed))
+    const nextTime = radio.advance(currentTime, targetTime)
     lastWallTime = wallTime
     announceBetween(priorRaceTime, Math.min(nextTime, endTime))
     priorRaceTime = Math.min(nextTime, endTime)
@@ -636,8 +678,12 @@ export default function(component) {
     playing = !playing
     playButton.textContent = playing ? 'Ⅱ Pause' : '▶ Play'
     lastWallTime = null
+    if (playing && currentTime >= endTime) {
+      radio.clear()
+      renderAt(startTime, true)
+    }
     priorRaceTime = currentTime
-    if (playing && currentTime >= endTime) renderAt(startTime, true)
+    radio.togglePlayback(playing)
     if (playing && animationId == null) animationId = requestAnimationFrame(tick)
     if (!playing && animationId != null) {
       cancelAnimationFrame(animationId)
@@ -645,6 +691,7 @@ export default function(component) {
     }
   }
   timeline.oninput = event => {
+    radio.clear()
     playing = false
     playButton.textContent = '▶ Play'
     if (animationId != null) cancelAnimationFrame(animationId)
@@ -665,8 +712,9 @@ export default function(component) {
   })
   query('.home').onclick = () => setTriggerValue('back', Date.now())
   drawGeometry()
-  renderAt(startTime, true)
+  renderAt(data.start_at_end ? endTime : startTime, true)
   const cleanup = () => {
+    radio.clear()
     if (animationId != null) cancelAnimationFrame(animationId)
     if (notificationTimer) clearTimeout(notificationTimer)
     for (const animation of positionAnimations.values()) animation.cancel()
@@ -692,6 +740,7 @@ def render_re_live(
     *,
     key: str,
     on_back: Callable[[], None],
+    on_radio_archive: Callable[[], None],
 ) -> None:
     _RE_LIVE(
         key=key,
@@ -699,4 +748,5 @@ def render_re_live(
         height=930,
         width="stretch",
         on_back_change=on_back,
+        on_radio_archive_change=on_radio_archive,
     )

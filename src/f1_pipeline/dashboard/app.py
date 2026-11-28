@@ -288,6 +288,8 @@ def _job_copy(payload: dict[str, Any]) -> tuple[str, str]:
         return "Downloading complete weekend data", "Complete weekend data"
     if purpose == "replay":
         return "Downloading Re-Live data", "Re-Live data"
+    if purpose == "team_radio":
+        return "Downloading team radio", "Team radio"
     if purpose == "qualifying_prediction":
         return "Calculating qualifying prediction", "Qualifying prediction"
     if purpose == "race_strategy":
@@ -1085,14 +1087,15 @@ def _meeting_dialog(
 def _open_replay(
         season: int,
         session: pd.Series,
-        focus_driver: int,
+        focus_driver: int | None,
 ) -> None:
     session_key = source_session_key(session["session_id"])
     st.session_state["view"] = "replay"
     st.session_state["replay_season"] = season
     st.session_state["replay_session_key"] = session_key
-    st.session_state["replay_focus_driver"] = int(focus_driver)
+    st.session_state["replay_focus_driver"] = focus_driver
     st.session_state.pop("replay_job_id", None)
+    st.session_state.pop("replay_radio_archive", None)
     st.session_state.pop("active_session_dialog", None)
     st.rerun()
 
@@ -1155,6 +1158,8 @@ def _session_dialog(
             st.selectbox(
                 "Focus driver",
                 driver_options,
+                index=None,
+                placeholder="All drivers",
                 format_func=lambda value: driver_labels[value],
                 key=f"focus_driver_{session_key}",
             )
@@ -1167,7 +1172,7 @@ def _session_dialog(
             "Session download loads the Core dataset. Re-Live adds position and location timelines."
         )
         job_active = _job_active(session_key)
-        columns = st.columns(3 if feature_label else 2)
+        columns = st.columns(4 if feature_label else 3)
         load_clicked = columns[0].button(
             "Reload session data…" if state.loaded else "Download session data",
             icon=":material/download:",
@@ -1179,21 +1184,25 @@ def _session_dialog(
         if columns[1].button(
             replay_label,
             icon=":material/play_arrow:" if replay_ready else ":material/download:",
-            disabled=(
-                not available
-                or job_active
-                or (replay_ready and focus_driver is None)
-            ),
+            disabled=not available or job_active,
             width="stretch",
             key=f"re_live_{session_key}",
         ):
-            if replay_ready and focus_driver is not None:
-                _open_replay(season, session, int(focus_driver))
+            if replay_ready:
+                _open_replay(season, session, focus_driver)
             else:
                 _submit(
                     _job_payload(season, session, purpose="replay", refresh=False),
                     session_key,
                 )
+        if columns[-1].button(
+            "Download team radio",
+            icon=":material/headphones:",
+            disabled=not available or job_active,
+            width="stretch",
+            key=f"team_radio_{session_key}",
+        ):
+            _submit(_job_payload(season, session, purpose="team_radio", refresh=True), session_key)
         if feature_label == "Quali Prediction":
             prediction = load_qualifying_prediction(session_key)
             prediction_label = (
