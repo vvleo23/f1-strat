@@ -283,15 +283,13 @@ def source_meeting_key(meeting_id: Any) -> int:
 
 
 def _manifest_timestamp(manifest: dict[str, Any], path: Path) -> pd.Timestamp:
-    retrieved: list[pd.Timestamp] = []
-    for result in manifest.get("endpoints", {}).values():
-        if not isinstance(result, dict) or not result.get("retrieved_at"):
-            continue
-        parsed = pd.to_datetime(str(result["retrieved_at"]), utc=True, errors="coerce")
-        if isinstance(parsed, pd.Timestamp) and pd.notna(parsed):
-            retrieved.append(parsed)
-    if retrieved:
-        return max(retrieved)
+    values = [
+        str(result["retrieved_at"]) for result in manifest.get("endpoints", {}).values()
+        if isinstance(result, dict) and result.get("retrieved_at")
+    ]
+    retrieved = pd.to_datetime(values, format="mixed", utc=True, errors="coerce").max()
+    if pd.notna(retrieved):
+        return retrieved
     return pd.Timestamp(path.stat().st_mtime, unit="s", tz="UTC")
 
 
@@ -670,6 +668,47 @@ def load_forecast(
                 str(data_path), str(expected_hash) if expected_hash else None
             )
     return pd.DataFrame()
+
+
+def load_weekend_weather_metadata(
+    session_keys: Iterable[int], *, manifest_dir: Path | None = None,
+) -> tuple[dict[str, tuple[float, float]], dict[int, float]]:
+    requested = set(session_keys)
+    coordinates: dict[str, tuple[float, float]] = {}
+    elevations: dict[int, float] = {}
+    for directory in _manifest_dirs(manifest_dir):
+        manifests = []
+        for path in directory.glob("weekend_weather_pipeline_*.json"):
+            try:
+                manifests.append(_load_json(path))
+            except DashboardDataError:
+                continue
+        manifests.sort(key=lambda manifest: str(manifest.get("completed_at", "")), reverse=True)
+        for manifest in manifests:
+            jobs = manifest.get("jobs", {})
+            wikidata = jobs.get("wikidata", {})
+            reference = wikidata.get("reference", {})
+            lat, lon = reference.get("latitude"), reference.get("longitude")
+            if (
+                wikidata.get("status") in READABLE_STATUSES
+                and reference.get("crs") == "EPSG:4326"
+                and isinstance(reference.get("source_circuit_key"), int)
+                and isinstance(lat, (int, float)) and -90 <= lat <= 90
+                and isinstance(lon, (int, float)) and -180 <= lon <= 180
+            ):
+                coordinates.setdefault(f"openf1:circuit:{reference['source_circuit_key']}", (lat, lon))
+            key = manifest.get("selection", {}).get("target_session_key")
+            forecast = jobs.get("open_meteo", {})
+            if key not in requested or key in elevations or forecast.get("status") not in READABLE_STATUSES:
+                continue
+            try:
+                frame = _read_verified_parquet(forecast["curated_path"], forecast.get("curated_sha256"))
+            except (DashboardDataError, KeyError):
+                continue
+            measured = pd.to_numeric(frame.get("elevation", pd.Series(dtype=float)), errors="coerce").dropna()
+            if not measured.empty and math.isfinite(measured.iloc[0]):
+                elevations[key] = float(measured.iloc[0])
+    return coordinates, elevations
 
 
 def load_qualifying_prediction(
