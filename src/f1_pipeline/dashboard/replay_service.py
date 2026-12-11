@@ -61,12 +61,13 @@ def replay_decision_time(
     return end
 
 
-def replay_bundle(session_key: int) -> SessionBundle:
+def replay_bundle(session_key: int, *, manifest_dir: Path | None = None) -> SessionBundle:
     bundle = load_session_bundle(
         session_key,
         REPLAY_REQUIRED_ENDPOINTS,
         layer="raw",
         optional_endpoints=REPLAY_OPTIONAL_ENDPOINTS,
+        manifest_dir=manifest_dir,
     )
     frames = dict(bundle.frames)
     empty_columns = {

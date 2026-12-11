@@ -5,7 +5,6 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
-import streamlit as st
 
 from f1_pipeline.settings import CURATED_DATA_DIR
 from f1_pipeline.sources.team_radio import radio_audio_path, radio_manifests, read_radio_manifest
@@ -102,6 +101,8 @@ def replay_radio(session_key: int, roster: pd.DataFrame, cut: pd.Timestamp) -> l
 
 
 def render_radio_archive(session_key: int, roster: pd.DataFrame, focus_driver: int | None) -> None:
+    import streamlit as st
+
     st.title("Post-session radio")
     now = pd.Timestamp.now(tz="UTC")
     clips = [

@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import cache
 from typing import Any
-
-import streamlit as st
 
 from f1_pipeline.dashboard.replay_radio_component import RADIO_JS
 
@@ -225,7 +224,7 @@ export default function(component) {
   const endTime = frameTimes[frameTimes.length - 1]
   const sessionEnd = Date.parse(data.session?.end || data.race_end)
   const events = Array.isArray(data.race_control) ? data.race_control.map(event => ({...event, time: Date.parse(event.event_time), visibleTime: Math.max(Date.parse(event.event_time), Number(event.available_at_ms))})).filter(event => Number.isFinite(event.time) && Number.isFinite(event.visibleTime)).sort((a, b) => a.visibleTime - b.visibleTime) : []
-  const pits = Array.isArray(data.pits) ? data.pits.map(pit => ({...pit, entry: Date.parse(pit.entry_time), exit: Date.parse(pit.exit_time || pit.event_time)})).filter(pit => Number.isFinite(pit.entry) && Number.isFinite(pit.exit) && pit.entry <= pit.exit).sort((a, b) => a.entry - b.entry) : []
+  const pits = Array.isArray(data.pits) ? data.pits.map(pit => ({...pit, entry: Date.parse(pit.entry_time), exit: Date.parse(pit.exit_time || pit.event_time), available: Date.parse(pit.available_at)})).filter(pit => Number.isFinite(pit.entry) && Number.isFinite(pit.exit) && pit.entry <= pit.exit).sort((a, b) => a.entry - b.entry) : []
   const observations = Array.isArray(data.weather_observations) ? data.weather_observations.map(row => ({...row, time: Date.parse(row.event_time), available: Date.parse(row.available_at || row.event_time)})).filter(row => Number.isFinite(row.time) && Number.isFinite(row.available)).sort((a, b) => a.time - b.time) : []
   const forecasts = Array.isArray(data.forecasts) ? data.forecasts.map(row => ({...row, valid: Date.parse(row.valid_time), available: Date.parse(row.available_at), initialized: Date.parse(row.run_initialized_at), windSpeedMs: finite(row.wind_speed) ? Number(row.wind_speed) / 3.6 : null, rainValue: finite(row.rain) ? Number(row.rain) : finite(row.precipitation) ? Number(row.precipitation) : null})).filter(row => Number.isFinite(row.valid) && Number.isFinite(row.available)).sort((a, b) => a.valid - b.valid) : []
   const strategies = Array.isArray(data.strategy_recommendations) ? data.strategy_recommendations.map(row => ({...row, time: Date.parse(row.decision_time)})).filter(row => Number.isFinite(row.time)).sort((a, b) => a.time - b.time) : []
@@ -326,12 +325,12 @@ export default function(component) {
     const active = new Set()
     for (const pit of pits) {
       if (pit.entry > time) break
-      if (time < pit.exit) active.add(Number(pit.driver_number))
+      if ((!data.timed_facts || pit.available <= time) && time < pit.exit) active.add(Number(pit.driver_number))
     }
     return active
   }
 
-  function tyreHistory(driver, currentLap, inactive = false) {
+  function tyreHistory(driver, currentLap, inactive, time) {
     const compounds = {
       SOFT: {label: 'Soft', colour: '#e10600'},
       MEDIUM: {label: 'Medium', colour: '#ffd12f'},
@@ -339,13 +338,14 @@ export default function(component) {
       INTERMEDIATE: {label: 'Intermediate', colour: '#35b759'},
       WET: {label: 'Wet', colour: '#2696ff'},
     }
-    const visible = (tyreStints.get(driver) || []).filter(stint => Number(stint.start_lap) <= currentLap)
+    const visible = (tyreStints.get(driver) || []).filter(stint => Number(stint.start_lap) <= currentLap
+      && (!data.timed_facts || Date.parse(stint.available_at) <= time))
     if (!visible.length) return '<span class="tyre-unavailable" title="Tyre data unavailable">-</span>'
     return visible.map((stint, index) => {
       const compound = String(stint.compound || 'UNKNOWN').toUpperCase()
       const style = compounds[compound] || {label: 'Unknown compound', colour: '#7f8a99'}
       const startLap = Number(stint.start_lap)
-      const endLap = finite(stint.end_lap) ? Number(stint.end_lap) : null
+      const endLap = finite(stint.end_lap) && (!data.timed_facts || Number(stint.end_lap) <= currentLap) ? Number(stint.end_lap) : null
       const active = !inactive && index === visible.length - 1 && (endLap == null || currentLap <= endLap)
       const usedThrough = active ? currentLap : endLap
       const length = usedThrough == null ? null : Math.max(1, usedThrough - startLap + 1)
@@ -440,7 +440,7 @@ export default function(component) {
       const row = existingRows.get(driver) || container.ownerDocument.createElement('div')
       row.className = `position-row${driver === Number(data.focus_driver) ? ' focus' : ''}${inactive ? ' inactive' : ''}`
       row.dataset.driver = String(driver)
-      row.innerHTML = `${signal}<span class="position-number">${escapeHtml(position)}</span><span class="team-mark" style="background:${escapeHtml(colour)}"></span><span class="driver-code">${escapeHtml(car[1])}</span><span class="tyre-history">${tyreHistory(driver, currentLap, inactive)}</span><span class="gap">${inactive ? '<b class="out-badge">OUT</b>' : pitDrivers.has(driver) ? '<b class="pit-badge">PIT</b>' : escapeHtml(car[7])}</span>`
+      row.innerHTML = `${signal}<span class="position-number">${escapeHtml(position)}</span><span class="team-mark" style="background:${escapeHtml(colour)}"></span><span class="driver-code">${escapeHtml(car[1])}</span><span class="tyre-history">${tyreHistory(driver, currentLap, inactive, time)}</span><span class="gap">${inactive ? '<b class="out-badge">OUT</b>' : pitDrivers.has(driver) ? '<b class="pit-badge">PIT</b>' : escapeHtml(car[7])}</span>`
       container.appendChild(row)
       activeDrivers.add(driver)
       previousPositions.set(driver, position)
@@ -638,7 +638,7 @@ export default function(component) {
     const index = frameIndexAt(currentTime)
     const nextIndex = Math.min(index + 1, frames.length - 1)
     const span = Math.max(1, frameTimes[nextIndex] - frameTimes[index])
-    const fraction = nextIndex === index ? 0 : Math.max(0, Math.min(1, (currentTime - frameTimes[index]) / span))
+    const fraction = data.timed_facts || nextIndex === index ? 0 : Math.max(0, Math.min(1, (currentTime - frameTimes[index]) / span))
     drawCars(index, fraction, currentTime)
     const second = Math.floor(currentTime / 1000)
     if (forcePanels || index !== panelFrameIndex || second !== lastPanelSecond) {
@@ -727,12 +727,11 @@ export default function(component) {
 }
 """
 
-_RE_LIVE = st.components.v2.component(
-    "f1_re_live",
-    html=HTML,
-    css=CSS,
-    js=JS,
-)
+@cache
+def _component():
+    import streamlit as st
+
+    return st.components.v2.component("f1_re_live", html=HTML, css=CSS, js=JS)
 
 
 def render_re_live(
@@ -742,7 +741,7 @@ def render_re_live(
     on_back: Callable[[], None],
     on_radio_archive: Callable[[], None],
 ) -> None:
-    _RE_LIVE(
+    _component()(
         key=key,
         data=payload,
         height=930,
