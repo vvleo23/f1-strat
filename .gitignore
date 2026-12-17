@@ -18,3 +18,7 @@ Desktop.ini
 .agents/
 /AGENTS.md
 /f1-latex/
+/web/node_modules/
+/web/dist/
+/web/pages-dist/
+.npm-cache/
