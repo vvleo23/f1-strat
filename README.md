@@ -2,6 +2,20 @@
 
 A Python data pipeline for Formula 1 race-weekend data, with a dashboard for loading, inspecting, and replaying sessions.
 
+## Dashboard
+
+The React dashboard uses manifest-backed views in two builds. The local dashboard includes season results, standings, driver and teammate comparisons, grid-to-finish analysis, pit stops, F1.5, weekend forecasts, pipeline activity, and the historical Re-Live dashboard. Local experimental qualifying predictions and race strategies reuse the existing calculation snapshots and the separate job service. The public GitHub Pages build is a smaller demo based on the bundled Hungaroring snapshot. We prepare it for publication separately.
+
+The schedule uses a rotatable globe, a horizontal round selector, and a session panel. Session times default to the device time zone. The header switches all displayed session times to UTC. The schedule and analyses are designed for desktop and tablet without vertical page scrolling. Circuit markers use our existing Wikidata coordinates. The bundled Natural Earth base map is included via [world-atlas](https://github.com/topojson/world-atlas). Model-grid elevation comes from the existing [Open-Meteo](https://open-meteo.com/) snapshot and describes its forecast cell.
+
+Driver and constructor standings each show possible final positions when the scoring calendar and a verified standings snapshot are available.
+
+Recorded replay aligns OpenF1 location, position, lap-start, and gap samples backward against the playback clock. The archive uses source event timestamps for recorded timing. Supplemental observations require both event and availability timestamps at or before the playback time. The track is drawn from already revealed location samples. For programmatic playback, the local replay endpoint accepts an optional UTC `decision_time` to trim the response server-side.
+
+The local Replay page defaults to the existing Re-Live renderer with Circle of Doom, stored track geometry, position and tyre history, race control, observed weather, and the now, +10, +30 and +60 minute forecasts. Re-Live uses historical reconstruction for the track display. The Recorded timing tab provides the backward-aligned recording. Select a focus driver to load their saved race strategy or submit a calculation. Team radio has playback controls in Re-Live and a separate post-session archive with locally available audio and transcripts.
+
+To publish the bundled demo, set **Settings → Pages → Source** to **GitHub Actions** and run the **Dashboard** workflow. Enable its replay option after confirming public redistribution of the bundled recordings. The workflow publishes the public build and provides a separate `f1-strat-local` artifact containing the prebuilt local UI, Python application, and demo data. For a local preview of the public bundle, run `npm --prefix web run build:pages`, then `python -m f1_pipeline.dashboard.web_server --export web/pages-dist/data` with `PYTHONPATH=src` and serve `web/pages-dist` with a static HTTP server. The export can include replay with `--include-replay`.
+
 ## Project goal
 
 Provide an automated pipeline that makes Formula 1 session data and weather forecasts available together with clear origin and consistent timestamps. This provides a reproducible foundation for race-weekend analyses, historical replay, and comparisons between forecasts and observed weather.
@@ -101,13 +115,20 @@ python -m f1_pipeline.job_service
 
 ### Step 3: Start the dashboard in a second terminal
 
+On a source checkout, install Node.js 24 and run the following from the project root. With the workflow artifact, the dashboard is already built.
+
+```text
+npm --prefix web ci
+npm --prefix web run build
+```
+
 Windows PowerShell:
 
 ```powershell
 cd C:\path\to\f1-strat
 .\.venv\Scripts\Activate.ps1
 $env:PYTHONPATH = "src"
-python -m streamlit run src/f1_pipeline/dashboard/app.py
+python -m f1_pipeline.dashboard.web_server
 ```
 
 macOS Terminal:
@@ -116,14 +137,16 @@ macOS Terminal:
 cd /path/to/f1-strat
 source .venv/bin/activate
 export PYTHONPATH="src"
-python -m streamlit run src/f1_pipeline/dashboard/app.py
+python -m f1_pipeline.dashboard.web_server
 ```
 
 If PowerShell blocks activation, use `.\.venv\Scripts\python.exe` instead of `python` in each command.
 
 ### Step 4: Open and load data
 
-Open [localhost:8501](http://localhost:8501). A fresh checkout starts with the bundled Hungaroring demo. Select a weekend or session and use its download action. The complete-weekend button loads all completed sessions plus Sprint/Race replay data.
+Open [localhost:8502](http://localhost:8502). A fresh checkout starts with the bundled Hungaroring demo. Select a weekend or session and use its download action. The complete-weekend button loads all completed sessions plus Sprint/Race replay data. Use the refresh button to reread snapshots created by a separate scheduler run.
+
+The previous Streamlit dashboard is available locally with `python -m streamlit run src/f1_pipeline/dashboard/app.py`.
 
 Optional automatic loading uses a third terminal with the same environment: `python -m f1_pipeline.scheduler --season 2026 --watch`. See [scheduling and reliability](#scheduling-and-reliability) for timing, retries, and restart limits.
 

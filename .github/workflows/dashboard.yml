@@ -1,0 +1,72 @@
+name: Dashboard
+
+on:
+  workflow_dispatch:
+    inputs:
+      include_replay:
+        description: Include the bundled replay after verifying public redistribution
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dashboard-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+          cache: pip
+      - run: npm --prefix web ci
+      - run: npm --prefix web run build
+      - run: npm --prefix web run build:pages
+        env:
+          VITE_REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
+      - run: python -m pip install -r requirements.txt
+      - name: Export bundled demo
+        env:
+          PYTHONPATH: src
+          INCLUDE_REPLAY: ${{ inputs.include_replay }}
+        run: |
+          options=()
+          if [[ "$INCLUDE_REPLAY" == "true" ]]; then options+=(--include-replay); fi
+          python -m f1_pipeline.dashboard.web_server --export web/pages-dist/data "${options[@]}"
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: web/pages-dist
+      - uses: actions/upload-artifact@v6
+        with:
+          name: f1-strat-local
+          path: |
+            src/
+            config/
+            demo_data/
+            web/dist/
+            README.md
+            requirements.txt
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Deploy public dashboard
+        id: pages
+        uses: actions/deploy-pages@v4
