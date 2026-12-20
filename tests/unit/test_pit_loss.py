@@ -20,6 +20,14 @@ class PitLossConfigTest(unittest.TestCase):
 
         self.assertIsNone(result)
 
+    def test_sepang_has_its_own_historical_assumption(self) -> None:
+        result = load_pit_loss("Sepang International Circuit", "Malaysia")
+
+        self.assertIsNotNone(result)
+        self.assertEqual(result.key, "sepang")
+        self.assertEqual(result.seconds, 22.5)
+        self.assertIn("malaysia", result.source_asset)
+
     def test_ambiguous_identifiers_fail_closed(self) -> None:
         with self.assertRaises(PitLossConfigError):
             load_pit_loss("Hungarian Grand Prix", "Belgian Grand Prix")

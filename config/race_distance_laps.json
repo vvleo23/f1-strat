@@ -4,6 +4,7 @@
   "basis": "Published scheduled race distance used as static pre-race metadata.",
   "circuits": [
     {"key": "bahrain", "laps": 57},
+    {"key": "sepang", "laps": 56},
     {"key": "saudi_arabia", "laps": 50},
     {"key": "australia", "laps": 58},
     {"key": "emilia_romagna", "laps": 63},

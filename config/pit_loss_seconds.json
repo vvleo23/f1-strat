@@ -10,6 +10,7 @@
   "overall_average": 24.1824545,
   "circuits": [
     {"key": "bahrain", "aliases": ["Bahrain", "Bahrain Grand Prix"], "average_pit_loss": 24.99976},
+    {"key": "sepang", "aliases": ["Malaysia", "Sepang", "Sepang International Circuit"], "average_pit_loss": 22.5, "source_asset": "https://www.motorsport.com/f1/news/can-lotus-repeat-in-malaysia-insight-into-how-the-racing-will-pan-out/3219477/"},
     {"key": "saudi_arabia", "aliases": ["Saudi Arabia", "Saudi Arabian Grand Prix"], "average_pit_loss": 21.352},
     {"key": "australia", "aliases": ["Australia", "Australian Grand Prix"], "average_pit_loss": 18.1226},
     {"key": "emilia_romagna", "aliases": ["Emilia Romagna", "Emilia Romagna Grand Prix"], "average_pit_loss": 30.8389},

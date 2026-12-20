@@ -86,7 +86,7 @@ def load_pit_loss(
                     green_seconds=green,
                     vsc_seconds=green * vsc_factor,
                     sc_seconds=green * sc_factor,
-                    source_asset=str(payload.get("source_asset") or ""),
+                    source_asset=str(record.get("source_asset") or payload.get("source_asset") or ""),
                     neutralized_basis=str(
                         factors.get("basis")
                         or "Versioned project assumption derived from green-flag loss."
