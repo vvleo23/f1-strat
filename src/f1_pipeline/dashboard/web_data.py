@@ -18,6 +18,7 @@ from f1_pipeline.dashboard.read_models import (
     load_weekend_weather_metadata, source_meeting_key, source_session_key,
 )
 from f1_pipeline.dashboard.replay_service import REPLAY_REQUIRED_ENDPOINTS
+from f1_pipeline.sources.wikidata import load_reviewed_circuits, meeting_host, reviewed_host_matches
 
 SCHEMA_VERSION = 1
 RESULT_COLUMNS = (
@@ -39,6 +40,12 @@ def session_table(key: int, endpoint: str, manifest_dir: Path | None) -> pd.Data
 
 def index_payload(manifest_dir: Path | None = None) -> dict[str, Any]:
     return {"version": SCHEMA_VERSION, "seasons": available_seasons(manifest_dir)}
+
+
+def scheduled_status(status: str, end: pd.Timestamp, now: pd.Timestamp) -> str:
+    if status in {"cancelled", "postponed"}:
+        return status
+    return "completed" if end <= now else "scheduled"
 
 
 def standings(
@@ -93,6 +100,7 @@ def season_payload(
     } if not grid.empty else {}
     countries = catalog.countries.set_index("country_id").to_dict("index")
     circuits = catalog.circuits.set_index("circuit_id").to_dict("index")
+    reviewed, _ = load_reviewed_circuits()
     team_rows = records(catalog.teams, ("team_name", "team_colour"))
     teams = {
         row["team_name"]: f"#{str(row['team_colour']).lstrip('#')}"
@@ -113,7 +121,7 @@ def season_payload(
             continue
         meeting_row = weekend_payload(
             meeting, weekend, states, circuits, countries, coordinates, elevations,
-            manifest_dir, public_replay, now,
+            manifest_dir, public_replay, now, reviewed,
         )
         for session in meeting_row["sessions"]:
             session["grid"] = grids.get(session["id"], [])
@@ -121,6 +129,10 @@ def season_payload(
             round_number += 1
             meeting_row["round"] = round_number
         meetings.append(meeting_row)
+    for meeting_row in reversed(meetings):
+        for session in reversed(meeting_row["sessions"]):
+            for number, driver in session["roster"].items():
+                drivers.setdefault(number, driver)
     return {
         "version": SCHEMA_VERSION, "season": season, "asOf": now.isoformat(),
         "demo": "demo_data" in catalog.manifest_path.parts,
@@ -132,13 +144,21 @@ def season_payload(
 def weekend_payload(
     meeting: Any, weekend: pd.DataFrame, states: dict, circuits: dict, countries: dict,
     coordinates: dict[str, tuple[float, float]], elevations: dict[int, float],
-    manifest_dir: Path | None, public_replay: int | None, now: pd.Timestamp,
+    manifest_dir: Path | None, public_replay: int | None, now: pd.Timestamp, reviewed: dict,
 ) -> dict[str, Any]:
     circuit = circuits.get(meeting.circuit_id, {})
     country = countries.get(meeting.country_id, {})
+    meeting_key = source_meeting_key(meeting.meeting_id)
+    circuit_key = circuit.get("source_circuit_key")
+    host = meeting_host(meeting_key, circuit_key)
+    country_name, country_code = host or (country.get("country_name"), country.get("country_code"))
+    mapping = reviewed.get(circuit_key)
+    location_conflict = bool(mapping and country_name and not reviewed_host_matches(mapping, country_name))
     lat, lon = circuit.get("reference_latitude"), circuit.get("reference_longitude")
     if pd.isna(lat) or pd.isna(lon):
         lat, lon = coordinates.get(meeting.circuit_id, (None, None))
+    if location_conflict:
+        lat, lon = None, None
     session_rows = []
     elevation = None
     for session in weekend.itertuples():
@@ -157,7 +177,7 @@ def weekend_payload(
             evidence = [session_table(key, name, manifest_dir) for name in ("weather", "stints", "race_control")]
             if any(not frame.empty for frame in evidence):
                 conditions, temperature = session_conditions(*evidence)
-        if key in elevations and (elevation is None or session.session_name == "Race"):
+        if not location_conflict and key in elevations and (elevation is None or session.session_name == "Race"):
             elevation = elevations[key]
         if not pits.empty:
             pits = pits.loc[pd.to_numeric(pits["stop_duration_seconds"], errors="coerce").gt(0)]
@@ -165,11 +185,12 @@ def weekend_payload(
         cancelled = bool(session.is_cancelled) or session.status == "cancelled"
         start = pd.to_datetime(session.scheduled_start_utc, utc=True, errors="coerce")
         end = pd.to_datetime(session.scheduled_end_utc, utc=True, errors="coerce")
+        status = "cancelled" if cancelled and session.status != "postponed" else session.status
         session_rows.append({
             "id": session.session_id, "key": key, "name": session.session_name, "type": session.session_type,
             "start": start.isoformat() if pd.notna(start) else None,
             "end": end.isoformat() if pd.notna(end) else None,
-            "status": "cancelled" if cancelled else session.status,
+            "status": scheduled_status(status, end, now),
             "dataStatus": state.status if state.loaded else "unavailable",
             "canLoad": not cancelled and session.status != "postponed" and bool(end <= now),
             "replay": replay_ready if manifest_dir is None else replay_ready and key == public_replay,
@@ -177,14 +198,15 @@ def weekend_payload(
             "roster": rosters, "results": records(result, RESULT_COLUMNS),
             "pits": records(pits, ("driver_number", "lap_number", "stop_duration_seconds")),
         })
+    meeting_end = pd.to_datetime(meeting.planned_end_utc, utc=True, errors="coerce")
     clean = pd.DataFrame([{
-        "id": meeting.meeting_id, "key": source_meeting_key(meeting.meeting_id),
-        "name": meeting.meeting_name, "country": country.get("country_name"),
-        "countryCode": country.get("country_code"), "circuit": circuit.get("circuit_name"),
-        "location": circuit.get("location"), "circuitId": meeting.circuit_id,
+        "id": meeting.meeting_id, "key": meeting_key,
+        "name": "Bahrain Grand Prix in Malaysia" if host else meeting.meeting_name,
+        "country": country_name, "countryCode": country_code, "circuit": circuit.get("circuit_name"),
+        "location": circuit.get("location"), "circuitId": meeting.circuit_id, "locationConflict": location_conflict,
         "start": meeting.planned_start_utc, "end": meeting.planned_end_utc,
         "lat": lat, "lon": lon,
         "elevation": elevation, "lengthKm": circuit.get("length_km"),
-        "status": meeting.status,
+        "status": scheduled_status(meeting.status, meeting_end, now),
     }])
     return {**records(clean, tuple(clean.columns))[0], "sessions": session_rows}

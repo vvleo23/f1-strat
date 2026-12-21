@@ -10,6 +10,7 @@ from typing import Any, Protocol
 import pandas as pd
 import requests
 from requests.adapters import HTTPAdapter
+from urllib3.exceptions import InvalidHeader
 from urllib3.util.retry import Retry
 
 from f1_pipeline.persistence import atomic_parquet
@@ -22,6 +23,14 @@ MIN_REQUEST_INTERVAL_SECONDS = 2.1
 
 class OpenF1Error(RuntimeError):
     pass
+
+
+class OpenF1Retry(Retry):
+    def sleep(self, response=None) -> None:
+        retry_after = self.get_retry_after(response) if response is not None and self.respect_retry_after_header else None
+        if retry_after is not None and retry_after > 60:
+            raise InvalidHeader("OpenF1 requested a retry delay longer than 60 seconds.")
+        time.sleep(max(MIN_REQUEST_INTERVAL_SECONDS, retry_after or 0, self.get_backoff_time()))
 
 
 class JsonClient(Protocol):
@@ -49,7 +58,7 @@ class OpenF1Client:
                 "The 'truststore' package is missing. Run 'pip install -r requirements.txt'."
             ) from exc
         truststore.inject_into_ssl()
-        retry = Retry(
+        retry = OpenF1Retry(
             total=4,
             connect=4,
             read=4,

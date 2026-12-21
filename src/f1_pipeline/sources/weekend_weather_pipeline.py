@@ -43,6 +43,7 @@ from f1_pipeline.sources.wikidata import (
     WikidataError,
     discover_circuit_candidates,
     resolve_circuit_reference,
+    meeting_host,
 )
 
 DEFAULT_SEASON = 2026
@@ -133,6 +134,9 @@ def _selected_meeting_context(outputs: dict[str, Path], meeting_key: int) -> dic
     source_circuit_key = circuit["source_circuit_key"]
     if pd.isna(source_circuit_key):
         raise WeekendWeatherPipelineError(f"Circuit {circuit_id} has no OpenF1 circuit key.")
+    host = meeting_host(meeting_key, int(source_circuit_key))
+    if host:
+        country_name = host[0]
     weekend_sessions = sessions[sessions["meeting_id"].eq(meeting_id)].sort_values(
         "scheduled_start_utc"
     )
@@ -339,6 +343,7 @@ def run_weekend_weather_pipeline(
         session_keys: Sequence[int] | None = None,
         session_types: Sequence[str] | None = None,
         refresh: bool = False,
+        with_forecast: bool = True,
         output_dir: Path = CURATED_DATA_DIR,
         master_loader: MasterLoader | None = None,
         reference_loader: ReferenceLoader | None = None,
@@ -351,13 +356,14 @@ def run_weekend_weather_pipeline(
     cut_time = utc_timestamp(decision_time, "decision_time")
     normalized_decision_time = cut_time.isoformat()
     normalized_purpose = purpose.strip().casefold()
-    include_forecast = normalized_purpose in {
+    include_coordinates = normalized_purpose in {
         "forecast",
         "replay",
         "weekend_complete_v1",
         "qualifying_prediction",
         "race_strategy",
     }
+    include_forecast = with_forecast and include_coordinates
     jobs: dict[str, dict[str, Any]] = {}
     context: dict[str, Any] | None = None
     reference: CircuitReference | None = None
@@ -559,12 +565,12 @@ def run_weekend_weather_pipeline(
     if "openf1" in jobs and outputs.get("manifest", Path()).is_file():
         jobs["openf1"]["manifest_sha256"] = sha256(outputs["manifest"])
 
-    if include_forecast and context is None:
+    if (include_coordinates or normalized_purpose == "season_archive") and context is None:
         jobs["wikidata"] = {
             "status": "unavailable",
             "error": "OpenF1 circuit context is unavailable.",
         }
-    elif include_forecast:
+    elif include_coordinates or normalized_purpose == "season_archive":
         try:
             if reference_loader is None:
                 loaded_reference, result = load_reference(

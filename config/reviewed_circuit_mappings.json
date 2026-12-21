@@ -55,6 +55,7 @@
       "wikidata_entity_id": "Q106544792",
       "expected_label": "Miami International Autodrome",
       "expected_country": "Miami Gardens",
+      "host_country": "United States",
       "review_status": "reviewed"
     },
     {
@@ -79,6 +80,7 @@
       "wikidata_entity_id": "Q171566",
       "expected_label": "Red Bull Ring",
       "expected_country": "racing track",
+      "host_country": "Austria",
       "review_status": "reviewed"
     },
     {
@@ -87,6 +89,7 @@
       "wikidata_entity_id": "Q126193406",
       "expected_label": "Madring",
       "expected_country": "Madrid",
+      "host_country": "Spain",
       "review_status": "reviewed"
     },
     {

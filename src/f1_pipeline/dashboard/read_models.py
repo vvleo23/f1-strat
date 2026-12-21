@@ -11,6 +11,8 @@ from typing import Any, Iterable
 
 import pandas as pd
 
+from f1_pipeline.sources.wikidata import load_reviewed_circuits, meeting_host, reviewed_host_matches
+
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 CURATED_DIR = PROJECT_ROOT / "data" / "curated"
 MANIFEST_DIR = CURATED_DIR / "manifests"
@@ -633,11 +635,28 @@ def load_qualifying_results(
     )
 
 
+def _forecast_location_matches(manifest: dict, reviewed: dict) -> bool:
+    context = manifest.get("context") or {}
+    selection = manifest.get("selection", {})
+    reference = manifest.get("jobs", {}).get("wikidata", {}).get("reference", {})
+    key = context.get("source_circuit_key", reference.get("source_circuit_key"))
+    mapping = reviewed.get(key)
+    if mapping is None:
+        return True
+    host = meeting_host(selection.get("meeting_key"), key)
+    country = host[0] if host else context.get("circuit_country")
+    return (
+        reference.get("wikidata_entity_id") == mapping.entity_id
+        and (not country or reviewed_host_matches(mapping, country))
+    )
+
+
 def load_forecast(
         session_key: int,
         *,
         manifest_dir: Path | None = None,
 ) -> pd.DataFrame:
+    reviewed, _ = load_reviewed_circuits()
     for directory in _manifest_dirs(manifest_dir):
         candidates: list[tuple[pd.Timestamp, Path, str | None]] = []
         for path in directory.glob("weekend_weather_pipeline_*.json"):
@@ -652,6 +671,7 @@ def load_forecast(
                     or not isinstance(job, dict)
                     or job.get("status") not in READABLE_STATUSES
                     or not job.get("curated_path")
+                    or not _forecast_location_matches(manifest, reviewed)
             ):
                 continue
             completed_at = pd.to_datetime(
@@ -676,6 +696,7 @@ def load_weekend_weather_metadata(
     requested = set(session_keys)
     coordinates: dict[str, tuple[float, float]] = {}
     elevations: dict[int, float] = {}
+    reviewed, _ = load_reviewed_circuits()
     for directory in _manifest_dirs(manifest_dir):
         manifests = []
         for path in directory.glob("weekend_weather_pipeline_*.json"):
@@ -685,6 +706,8 @@ def load_weekend_weather_metadata(
                 continue
         manifests.sort(key=lambda manifest: str(manifest.get("completed_at", "")), reverse=True)
         for manifest in manifests:
+            if not _forecast_location_matches(manifest, reviewed):
+                continue
             jobs = manifest.get("jobs", {})
             wikidata = jobs.get("wikidata", {})
             reference = wikidata.get("reference", {})

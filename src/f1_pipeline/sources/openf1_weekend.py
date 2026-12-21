@@ -67,7 +67,7 @@ CORE_BY_SESSION_TYPE = {
     ),
 }
 CORE_OPTIONAL_BY_SESSION_TYPE = {
-    "practice": frozenset(),
+    "practice": frozenset({"session_result"}),
     "qualifying": frozenset({"starting_grid"}),
     "sprint_qualifying": frozenset(),
     "sprint": frozenset({"championship_drivers", "championship_teams"}),
@@ -294,12 +294,16 @@ def plan_weekend_sessions(
         if purpose == "team_radio":
             required, optional = frozenset({"team_radio"}), frozenset()
         elif purpose == "replay":
-            required = required | REPLAY_REQUIRED
+            required = required | (REPLAY_REQUIRED if normalized_type in {"race", "sprint"} else {"location"})
             optional = optional | REPLAY_OPTIONAL | {"team_radio"}
+            if normalized_type not in {"race", "sprint"}:
+                optional = optional | {"position"}
         elif purpose == "weekend_complete_v1":
             if normalized_type in {"sprint", "race"}:
                 required = required | REPLAY_REQUIRED
                 optional = optional | REPLAY_OPTIONAL | {"team_radio"}
+        elif purpose == "season_archive" and normalized_type in {"sprint", "race"}:
+            optional = optional | {"pit", "race_control"}
         elif purpose == "race_strategy" and normalized_type in {"sprint", "race"}:
             required = required | REPLAY_REQUIRED
             optional = optional | REPLAY_OPTIONAL
@@ -665,8 +669,14 @@ def ingest_weekend(
         raw_dir: Path = RAW_DATA_DIR,
         curated_dir: Path = CURATED_DATA_DIR,
         on_progress: ProgressCallback | None = None,
+        include_radio: bool = True,
 ) -> tuple[dict[str, Any], Path]:
     plans = plan_weekend_sessions(sessions, purpose=purpose)
+    if not include_radio:
+        for plan in plans:
+            if "team_radio" in plan["optional_endpoints"]:
+                plan["optional_endpoints"].remove("team_radio")
+                plan["skipped_endpoints"] = sorted([*plan["skipped_endpoints"], "team_radio"])
     if not plans:
         raise OpenF1WeekendError(f"Meeting {meeting_key} has no ingestible sessions.")
     api = client or OpenF1WeekendClient()

@@ -50,6 +50,7 @@ class ReviewedCircuit:
     entity_id: str
     expected_label: str
     expected_country: str
+    host_country: str | None = None
 
 
 @dataclass(frozen=True)
@@ -211,6 +212,7 @@ def load_reviewed_circuits(
         entity_id = record.get("wikidata_entity_id")
         expected_label = record.get("expected_label")
         expected_country = record.get("expected_country")
+        host_country = record.get("host_country")
         if record.get("source_system") != "openf1" or record.get("review_status") != "reviewed":
             raise WikidataError("Circuit mappings must be reviewed OpenF1 records.")
         if isinstance(circuit_key, bool) or not isinstance(circuit_key, int) or circuit_key <= 0:
@@ -221,12 +223,15 @@ def load_reviewed_circuits(
             raise WikidataError("Circuit mappings require an expected label.")
         if not isinstance(expected_country, str) or not expected_country.strip():
             raise WikidataError("Circuit mappings require an expected country.")
+        if host_country is not None and (not isinstance(host_country, str) or not host_country.strip()):
+            raise WikidataError("Circuit mappings require a valid host country when specified.")
         if circuit_key in mappings or entity_id in entity_ids:
             raise WikidataError("Circuit mappings must have unique circuit keys and Wikidata entities.")
         mappings[circuit_key] = ReviewedCircuit(
             entity_id=entity_id,
             expected_label=expected_label.strip(),
             expected_country=expected_country.strip(),
+            host_country=host_country.strip() if host_country else None,
         )
         entity_ids.add(entity_id)
     return mappings, {
@@ -464,6 +469,17 @@ def _auto_reference(
     )
 
 
+def meeting_host(meeting_key: int, circuit_key: int | None) -> tuple[str, str] | None:
+    if (meeting_key, circuit_key) == (1308, 12):
+        return "Malaysia", "MY"
+    return None
+
+
+def reviewed_host_matches(mapping: ReviewedCircuit, country: str) -> bool:
+    expected = mapping.host_country or mapping.expected_country
+    return _normalized_name(country) == _normalized_name(expected)
+
+
 def resolve_circuit_reference(
         circuit_key: int,
         circuit_name: str,
@@ -479,6 +495,8 @@ def resolve_circuit_reference(
 ) -> tuple[CircuitReference, dict[str, Any]]:
     mappings, reviewed_mapping = load_reviewed_circuits(mapping_path)
     if circuit_key in mappings:
+        if country_name and not reviewed_host_matches(mappings[circuit_key], country_name):
+            raise WikidataError(f"Reviewed circuit {circuit_key} conflicts with the host country {country_name}.")
         return load_circuit_reference(
             circuit_key,
             refresh=refresh,

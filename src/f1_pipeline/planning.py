@@ -12,6 +12,7 @@ PURPOSES = (
     "forecast",
     "weekend",
     "weekend_complete_v1",
+    "season_archive",
     "replay",
     "team_radio",
     "qualifying_prediction",

@@ -317,11 +317,16 @@ def _load_or_fetch(
         path: Path,
         refresh: bool,
         ingested_at: pd.Timestamp,
+        *,
+        allow_missing: bool = False,
 ) -> tuple[list[dict[str, Any]], bool, Path]:
     if path.exists() and not refresh:
         records = pd.read_parquet(path).to_dict(orient="records")
         return cast(list[dict[str, Any]], records), False, path
-    payload = client.get_json(endpoint, params)
+    if allow_missing:
+        payload = client.get_json(endpoint, params, treat_404_as_empty=True)
+    else:
+        payload = client.get_json(endpoint, params)
     snapshot_path = _raw_snapshot_path(path, ingested_at)
     atomic_parquet(pd.DataFrame(payload), snapshot_path)
     return payload, True, snapshot_path
@@ -663,6 +668,7 @@ def load_master_data(
         driver_path,
         refresh,
         ingested_at,
+        allow_missing=_timestamp(roster_session.get("date_start")) > ingested_at,
     )
     tables = build_tables(
         meetings,
