@@ -1,0 +1,16 @@
+{
+  "race_count": 23,
+  "final_session": 11436,
+  "drivers": [
+    ["ANT", 442], ["VER", 341], ["RUS", 294], ["NOR", 284], ["HAM", 283],
+    ["LEC", 262], ["PIA", 200], ["HAD", 130], ["LAW", 91], ["GAS", 54],
+    ["LIN", 38], ["COL", 35], ["BEA", 24], ["BOR", 15], ["HUL", 14],
+    ["SAI", 11], ["OCO", 7], ["ALO", 7], ["ALB", 5], ["TSU", 1],
+    ["HIR", 1], ["STR", 0], ["BOT", 0], ["PER", 0], ["CAM", 0]
+  ],
+  "constructors": [
+    ["Mercedes", 736], ["Ferrari", 545], ["Red Bull Racing", 485], ["McLaren", 484],
+    ["Racing Bulls", 116], ["Alpine", 89], ["Haas F1 Team", 32], ["Audi", 29],
+    ["Williams", 16], ["Aston Martin", 7], ["Cadillac", 0]
+  ]
+}
