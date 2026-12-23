@@ -39,8 +39,10 @@ def visible_events(facts: pd.DataFrame, end: pd.Timestamp) -> pd.DataFrame:
 
 def replay_payload(
     key: int, *, manifest_dir: Path | None = None, decision_time: pd.Timestamp | None = None,
+    include_forecast: bool = True,
+    require_positions: bool = True,
 ) -> dict[str, Any]:
-    bundle = replay_bundle(key, manifest_dir=manifest_dir)
+    bundle = replay_bundle(key, manifest_dir=manifest_dir, require_positions=require_positions)
     data = bundle.frames
     start, finish = infer_race_window(data["laps"], data["race_control"])
     end = finish if decision_time is None else min(finish, decision_time)
@@ -74,7 +76,7 @@ def replay_payload(
         facts = visible_events(session_table(key, endpoint, manifest_dir), end)
         events[endpoint] = records(facts, ("release", "event_time", *fields))
     try:
-        forecast = load_forecast(key, manifest_dir=manifest_dir)
+        forecast = load_forecast(key, manifest_dir=manifest_dir) if include_forecast else pd.DataFrame()
     except DashboardDataError:
         forecast = pd.DataFrame()
     if {"valid_time", "available_at"}.issubset(forecast.columns):

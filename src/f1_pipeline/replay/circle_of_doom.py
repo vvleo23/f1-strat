@@ -1092,20 +1092,23 @@ def _prepare_asof_grid(
         grid["observed_at"] = grid["location_at"]
 
     positions = datasets["position"].copy()
-    positions["position_at"] = parse_openf1_datetimes(positions["date"])
-    positions["driver_number"] = positions["driver_number"].astype(int)
-    positions = positions[
-        ["position_at", "driver_number", "position"]
-    ].drop_duplicates(["position_at", "driver_number"], keep="last")
-    positions = positions.sort_values(["position_at", "driver_number"])
-    grid = pd.merge_asof(
-        grid.sort_values(["date", "driver_number"]),
-        positions,
-        left_on="date",
-        right_on="position_at",
-        by="driver_number",
-        direction="backward",
-    )
+    if positions.empty:
+        grid["position"] = pd.NA
+    else:
+        positions["position_at"] = parse_openf1_datetimes(positions["date"])
+        positions["driver_number"] = positions["driver_number"].astype(int)
+        positions = positions[
+            ["position_at", "driver_number", "position"]
+        ].drop_duplicates(["position_at", "driver_number"], keep="last")
+        positions = positions.sort_values(["position_at", "driver_number"])
+        grid = pd.merge_asof(
+            grid.sort_values(["date", "driver_number"]),
+            positions,
+            left_on="date",
+            right_on="position_at",
+            by="driver_number",
+            direction="backward",
+        )
 
     laps = datasets["laps"].copy()
     laps["lap_started_at"] = parse_openf1_datetimes(laps["date_start"])

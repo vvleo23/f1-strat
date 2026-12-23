@@ -61,12 +61,13 @@ def replay_decision_time(
     return end
 
 
-def replay_bundle(session_key: int, *, manifest_dir: Path | None = None) -> SessionBundle:
+def replay_bundle(session_key: int, *, manifest_dir: Path | None = None, require_positions: bool = True) -> SessionBundle:
+    required = tuple(name for name in REPLAY_REQUIRED_ENDPOINTS if require_positions or name != "position")
     bundle = load_session_bundle(
         session_key,
-        REPLAY_REQUIRED_ENDPOINTS,
+        required,
         layer="raw",
-        optional_endpoints=REPLAY_OPTIONAL_ENDPOINTS,
+        optional_endpoints=(*REPLAY_OPTIONAL_ENDPOINTS, "position"),
         manifest_dir=manifest_dir,
     )
     frames = dict(bundle.frames)
@@ -74,6 +75,7 @@ def replay_bundle(session_key: int, *, manifest_dir: Path | None = None) -> Sess
         "intervals": ("date", "driver_number", "gap_to_leader", "interval"),
         "pit": ("date", "driver_number", "lap_number"),
         "race_control": ("date", "message", "category", "flag"),
+        "position": ("date", "driver_number", "position"),
     }
     for endpoint in DATASET_ENDPOINTS:
         if endpoint not in frames and endpoint in empty_columns:
@@ -234,8 +236,9 @@ def build_replay_view(
         pit_loss_seconds: float | None = None,
         vsc_pit_loss_seconds: float | None = None,
         sc_pit_loss_seconds: float | None = None,
+        require_positions: bool = True,
 ) -> ReplayView:
-    bundle = replay_bundle(session_key)
+    bundle = replay_bundle(session_key, require_positions=require_positions)
     datasets = bundle.frames
     driver_values = pd.Series(
         pd.to_numeric(datasets["drivers"]["driver_number"], errors="coerce"),

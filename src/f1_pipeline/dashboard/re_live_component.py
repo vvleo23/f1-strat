@@ -414,7 +414,9 @@ export default function(component) {
 
   function renderPositions(frame, time) {
     const pitDrivers = activePitDrivers(time)
-    const rows = [...frame.cars].sort((left, right) => Number(left[3]) - Number(right[3]))
+    const showOrder = data.show_race_order !== false
+    const orderColumn = showOrder ? 3 : 0
+    const rows = [...frame.cars].sort((left, right) => Number(left[orderColumn]) - Number(right[orderColumn]))
     const container = query('.positions')
     const existingRows = new Map(Array.from(container.querySelectorAll('.position-row')).map(row => [Number(row.dataset.driver), row]))
     const oldTops = new Map(Array.from(existingRows, ([driver, row]) => [driver, row.getBoundingClientRect().top]))
@@ -428,7 +430,7 @@ export default function(component) {
       const colour = /^#?[0-9a-f]{6}$/i.test(String(car[2] || '')) ? `#${String(car[2]).replace('#', '')}` : '#808080'
       const currentLap = finite(car[4]) ? Number(car[4]) : Number(frame.lap)
       const previousPosition = previousPositions.get(driver)
-      const direction = trackChanges && Number.isFinite(previousPosition) && position !== previousPosition ? position < previousPosition ? 'gained' : 'lost' : ''
+      const direction = showOrder && trackChanges && Number.isFinite(previousPosition) && position !== previousPosition ? position < previousPosition ? 'gained' : 'lost' : ''
       if (direction) positionSignals.set(driver, {direction, startedAt: performance.now()})
       let signalState = positionSignals.get(driver)
       const signalAge = signalState ? performance.now() - signalState.startedAt : 0
@@ -440,7 +442,7 @@ export default function(component) {
       const row = existingRows.get(driver) || container.ownerDocument.createElement('div')
       row.className = `position-row${driver === Number(data.focus_driver) ? ' focus' : ''}${inactive ? ' inactive' : ''}`
       row.dataset.driver = String(driver)
-      row.innerHTML = `${signal}<span class="position-number">${escapeHtml(position)}</span><span class="team-mark" style="background:${escapeHtml(colour)}"></span><span class="driver-code">${escapeHtml(car[1])}</span><span class="tyre-history">${tyreHistory(driver, currentLap, inactive, time)}</span><span class="gap">${inactive ? '<b class="out-badge">OUT</b>' : pitDrivers.has(driver) ? '<b class="pit-badge">PIT</b>' : escapeHtml(car[7])}</span>`
+      row.innerHTML = `${signal}<span class="position-number">${escapeHtml(showOrder ? position : driver)}</span><span class="team-mark" style="background:${escapeHtml(colour)}"></span><span class="driver-code">${escapeHtml(car[1])}</span><span class="tyre-history">${tyreHistory(driver, currentLap, inactive, time)}</span><span class="gap">${showOrder ? inactive ? '<b class="out-badge">OUT</b>' : pitDrivers.has(driver) ? '<b class="pit-badge">PIT</b>' : escapeHtml(car[7]) : ''}</span>`
       container.appendChild(row)
       activeDrivers.add(driver)
       previousPositions.set(driver, position)

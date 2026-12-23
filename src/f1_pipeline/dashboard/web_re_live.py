@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
 
 import pandas as pd
 
@@ -20,20 +21,25 @@ from f1_pipeline.dashboard.replay_service import (
 from f1_pipeline.dashboard.team_radio import replay_radio
 from f1_pipeline.dashboard.web_data import session_table
 from f1_pipeline.dashboard.web_replay import visible_events
+from f1_pipeline.sources.wikidata import meeting_host
 
 
 @lru_cache(maxsize=3)
-def reconstructed_view(season, meeting, circuit, key, focus, cutoff, pit_loss, manifest, revision):
+def reconstructed_view(season, meeting, circuit, key, focus, cutoff, pit_loss, manifest, revision, require_positions=True):
     return build_replay_view(
         key, season=season, meeting_key=meeting, circuit_id=circuit, focus_driver=focus,
         decision_time=cutoff, frame_seconds=4,
         pit_loss_seconds=pit_loss.seconds if pit_loss else None,
         vsc_pit_loss_seconds=pit_loss.vsc_seconds if pit_loss else None,
         sc_pit_loss_seconds=pit_loss.sc_seconds if pit_loss else None,
+        require_positions=require_positions,
     ).payload
 
 
-def re_live_payload(season: int, meeting_key: int, key: int, focus: int | None) -> dict:
+def re_live_payload(
+    season: int, meeting_key: int, key: int, focus: int | None, *, calculation_dir: Path | None = None,
+    public: bool = False, include_radio: bool = True,
+) -> dict:
     catalog = load_season_catalog(season)
     selected = catalog.sessions.loc[
         catalog.sessions["session_id"].eq(f"openf1:session:{key}")
@@ -45,30 +51,40 @@ def re_live_payload(season: int, meeting_key: int, key: int, focus: int | None) 
     meeting = catalog.meetings.set_index("meeting_id").loc[session["meeting_id"]]
     circuit = catalog.circuits.set_index("circuit_id").loc[meeting["circuit_id"]]
     country = catalog.countries.set_index("country_id").loc[meeting["country_id"], "country_name"]
+    host = meeting_host(meeting_key, circuit["source_circuit_key"])
+    meeting_name = meeting["meeting_name"]
+    if host:
+        country = host[0]
+        meeting_name = "Bahrain Grand Prix in Malaysia"
     roster = session_table(key, "drivers", None)
     if not roster.empty:
         roster = roster.drop_duplicates("driver_number")
     driver = roster.loc[roster["driver_number"].eq(focus)] if focus is not None and not roster.empty else roster.iloc[:0]
     focus = focus if not driver.empty else None
     available_until = replay_decision_time(session["scheduled_end_utc"], session_table(key, "laps", None))
-    try:
-        loss = load_pit_loss(meeting["meeting_name"], meeting["location"], circuit["circuit_name"], country)
-    except PitLossConfigError:
-        loss = None
-    _, manifest = select_session_manifest(key, REPLAY_REQUIRED_ENDPOINTS)
+    loss = None
+    if not public:
+        try:
+            loss = load_pit_loss(meeting_name, meeting["location"], circuit["circuit_name"], country)
+        except PitLossConfigError:
+            pass
+    racing = session["session_name"].casefold() in {"race", "sprint"}
+    require_positions = not public or racing
+    required = tuple(name for name in REPLAY_REQUIRED_ENDPOINTS if require_positions or name != "position")
+    _, manifest = select_session_manifest(key, required)
     base = reconstructed_view(
         season, meeting_key, meeting["circuit_id"], key, focus, available_until.isoformat(),
-        loss, manifest, manifest.stat().st_mtime_ns,
+        loss, manifest, manifest.stat().st_mtime_ns, require_positions,
     )
     observations = cut(session_table(key, "weather", None), available_until)
     control = cut(session_table(key, "race_control", None), available_until)
     pits = cut(session_table(key, "pit", None), available_until)
     try:
-        forecasts = forecast_records(load_forecast(key), available_until)
+        forecasts = forecast_records(load_forecast(key), available_until) if calculation_dir is None and not public else []
     except DashboardDataError:
         forecasts = []
     try:
-        strategy = load_race_strategy(key, focus) if focus is not None else None
+        strategy = load_race_strategy(key, focus, manifest_dir=calculation_dir) if focus is not None and not public else None
     except DashboardDataError:
         strategy = None
     stints = visible_events(session_table(key, "stints", None), available_until)
@@ -76,32 +92,34 @@ def re_live_payload(season: int, meeting_key: int, key: int, focus: int | None) 
         (row.driver_number, row.stint_number): row.release.isoformat()
         for row in stints.itertuples()
     }
+    strategy_cutoff = min(available_until, pd.Timestamp(base["race_end"])) if calculation_dir is not None else available_until
     return {
         **base,
         "focus_driver": focus,
         "timed_facts": True,
+        "show_race_order": not public or racing,
         "focus_acronym": base["focus_acronym"] if focus is not None else None,
         "focus_team": str(driver.iloc[0]["team_name"]) if focus is not None else None,
         "tyre_stints": [
             {**row, "available_at": stint_releases[(row["driver"], row["stint"])]}
             for row in stint_history_payload(stints)
         ],
-        "team_radio": replay_radio(key, roster, available_until),
-        "meeting": {"name": meeting["meeting_name"], "location": str(meeting["location"]), "circuit": circuit["circuit_name"]},
+        "team_radio": replay_radio(key, roster, available_until) if include_radio and calculation_dir is None else [],
+        "meeting": {"name": meeting_name, "location": str(meeting["location"]), "circuit": circuit["circuit_name"]},
         "session": {"name": session["session_name"], "start": timestamp(session["scheduled_start_utc"]), "end": available_until.isoformat()},
         "weather_observations": weather_records(observations),
         "forecasts": forecasts,
         "race_control": race_control_records(control),
         "pits": pit_records(pits),
-        "pit_loss_source": loss.source_asset if loss else None,
+        "pit_loss_source": loss.source_asset if loss and calculation_dir is None else None,
         "pit_loss_assumption": loss.neutralized_basis if loss else None,
         "strategy_recommendations": [
             row for row in strategy_records(strategy.recommendations)
-            if pd.Timestamp(row["decision_time"]) <= available_until
+            if pd.Timestamp(row["decision_time"]) <= strategy_cutoff
         ] if strategy else [],
         "strategy_evaluations": [
             row for row in strategy_evaluations(strategy.evaluations)
-            if pd.Timestamp(row["revealed_at"]) <= available_until
+            if pd.Timestamp(row["revealed_at"]) <= strategy_cutoff
         ] if strategy else [],
         "strategy_availability": strategy.snapshot.get("status", "unavailable") if strategy else "unavailable",
     }
@@ -176,11 +194,19 @@ function paginate(container, height) {
   return controls;
 }
 
-const params = new URLSearchParams(location.search);
-const target = '/api/re-live-data?' + params;
 fetch(target).then(async response => {
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error);
+  if (!response.ok) throw new Error('Replay is unavailable.');
+  const json = compressed ? new Response(response.body.pipeThrough(new DecompressionStream('gzip'))) : response;
+  const data = await json.json();
+  if (publicView && params.has('focus')) {
+    const focus = Number(params.get('focus'));
+    const frame = data.frames.find(frame => frame.cars.some(car => car[0] === focus));
+    const car = frame?.cars.find(car => car[0] === focus);
+    if (car) {
+      data.focus_driver = focus;
+      data.focus_acronym = car[1];
+    }
+  }
   data.start_at_end = params.get('end') === '1';
   query('.notice').hidden = true;
   query('.relive-shell').hidden = false;
@@ -195,11 +221,10 @@ fetch(target).then(async response => {
     query('.strategy-detail').textContent = 'Select a focus driver to view their saved race strategy.';
   }
   const panel = query('.right-panel');
-  const groups = [
-    ['Strategy', [query('.strategy-card')]],
-    ['Race control', [query('.right-panel > .events-title'), query('.events'), controlPage]],
-    ['Team radio', [query('.radio-panel')]],
-  ];
+  if (publicView) query('.strategy-card').hidden = true;
+  const groups = [['Race control', [query('.right-panel > .events-title'), query('.events'), controlPage]]];
+  if (!publicView) groups.unshift(['Strategy', [query('.strategy-card')]]);
+  groups.push(['Team radio', [query('.radio-panel')]]);
   radioPage.classList.add('radio-pages');
   const tabs = document.createElement('div');
   tabs.className = 'side-tabs';
@@ -213,15 +238,22 @@ fetch(target).then(async response => {
       [...tabs.children].forEach((tab, i) => tab.setAttribute('aria-pressed', String(i === index)));
     };
   });
-  tabs.children[data.focus_driver == null ? 1 : 0].click();
+  tabs.children[publicView || data.focus_driver != null ? 0 : 1].click();
 }).catch(error => { query('.notice').textContent = error.message || 'Replay is unavailable.'; });
 """
 
 
-def replay_document() -> str:
+def replay_document(*, static_session: int | None = None, compressed: bool = False) -> str:
+    suffix = ".json.gz" if compressed else ".json"
+    source = f"'./{static_session}{suffix}'" if static_session is not None else "'/api/re-live-data?' + params"
+    boot = (
+        "const params = new URLSearchParams(location.search);"
+        f"const target = {source}; const publicView = {str(static_session is not None).lower()};"
+        f"const compressed = {str(compressed).lower()};"
+    )
     return (
         '<!doctype html><html lang="en"><meta charset="utf-8"><title>Re-Live</title>'
         f"<style>{CSS}{LAYOUT}</style><body><p class='notice' role='status'>Building historical replay…</p>"
         f"{HTML.replace('class="relive-shell"', 'class="relive-shell" hidden', 1)}"
-        f"<script type='module'>{JS.replace('export default function(component)', 'function mount(component)', 1)}{BOOT}</script></body></html>"
+        f"<script type='module'>{JS.replace('export default function(component)', 'function mount(component)', 1)}{boot}{BOOT}</script></body></html>"
     )

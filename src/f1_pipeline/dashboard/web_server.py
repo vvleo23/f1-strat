@@ -19,6 +19,7 @@ from f1_pipeline.dashboard.read_models import (
     source_meeting_key, source_session_key,
 )
 from f1_pipeline.dashboard.web_data import index_payload, season_payload, session_table
+from f1_pipeline.dashboard.web_demo import clear_showcase, export_showcase
 from f1_pipeline.dashboard.replay_service import replay_decision_time
 from f1_pipeline.dashboard.web_replay import replay_payload
 from f1_pipeline.dashboard.web_re_live import re_live_payload, replay_document
@@ -29,21 +30,19 @@ from f1_pipeline.persistence import atomic_json
 from f1_pipeline.replay.circle_of_doom import CircleOfDoomError
 
 WEB_ROOT = PROJECT_ROOT / "web"
-DEMO_REPLAY = 11342
 JOB_URL = os.getenv("F1_JOB_SERVICE_URL", "http://127.0.0.1:8765")
 
 
-def export_site(output: Path, *, include_replay: bool) -> None:
+def export_site(output: Path, *, include_replay: bool, fetch_showcase: bool = False) -> None:
+    if include_replay:
+        export_showcase(output, fetch=fetch_showcase)
+        return
     index = index_payload(DEMO_MANIFEST_DIR)
     if not index["seasons"]:
         raise DashboardDataError("No demo season is available to export.")
-    if include_replay:
-        atomic_json(replay_payload(DEMO_REPLAY, manifest_dir=DEMO_MANIFEST_DIR), output / f"replay/{DEMO_REPLAY}.json")
+    clear_showcase(output)
     for season in index["seasons"]:
-        data = season_payload(
-            season, manifest_dir=DEMO_MANIFEST_DIR,
-            public_replay=DEMO_REPLAY if include_replay else None,
-        )
+        data = season_payload(season, manifest_dir=DEMO_MANIFEST_DIR)
         atomic_json(data, output / f"season/{season}.json")
     atomic_json(index, output / "index.json")
 
@@ -183,6 +182,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                     self.reply(teammate_metrics(
                         int(season), int(params.get("first", ["0"])[0]), int(params.get("second", ["0"])[0]),
                         params.get("team", [""])[0],
+                        params.get("kind", ["all"])[0], params.get("format", ["combined"])[0],
                     ))
                 case ["", "api", "replay", key] if re.fullmatch(r"[0-9]{1,10}", key):
                     raw_cut = parse_qs(url.query).get("decision_time", [None])[0]
@@ -227,9 +227,10 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8502)
     parser.add_argument("--export", type=Path)
     parser.add_argument("--include-replay", action="store_true")
+    parser.add_argument("--fetch-showcase", action="store_true")
     args = parser.parse_args()
     if args.export:
-        export_site(args.export, include_replay=args.include_replay)
+        export_site(args.export, include_replay=args.include_replay, fetch_showcase=args.fetch_showcase)
         return
     directory = WEB_ROOT / "dist"
     if not (directory / "index.html").is_file():
