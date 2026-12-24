@@ -1,52 +1,306 @@
 name: Dashboard
 
 on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+    - cron: "13 3 * * 1,4"
   workflow_dispatch:
     inputs:
+      dataset:
+        description: Data to build
+        type: choice
+        options:
+          - demo
+          - backfill
+          - update
+          - reuse
+        default: update
+      season:
+        description: Season to backfill, update, or reuse
+        type: number
+      export_run_id:
+        description: Successful Dashboard run ID for reuse
+        type: string
+      publish:
+        description: Publish to GitHub Pages after confirming redistribution rights
+        type: boolean
+        default: false
       include_replay:
-        description: Include the bundled replay after verifying public redistribution
+        description: Include the Sepang showcase after verifying public redistribution
+        type: boolean
+        default: false
+      bootstrap:
+        description: Start a season export when no approved checkpoint exists
         type: boolean
         default: false
 
 permissions:
   contents: read
+  actions: read
+  deployments: read
 
 concurrency:
   group: dashboard-pages
   cancel-in-progress: false
 
+env:
+  DATASET: ${{ github.event_name == 'schedule' && 'update' || inputs.dataset }}
+  PUBLISH: ${{ github.event_name == 'schedule' && 'true' || inputs.publish }}
+
 jobs:
-  build:
+  wake:
+    if: github.event_name != 'schedule' || vars.PUBLISH_SEASON_DATA == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      due: ${{ steps.clock.outputs.due }}
+      refresh: ${{ steps.clock.outputs.refresh }}
+      calendar_run: ${{ steps.clock.outputs.calendar_run }}
     steps:
+      - name: Check the saved job clock
+        id: clock
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          SCHEDULE: ${{ github.event.schedule }}
+          RADIO: ${{ vars.PUBLISH_TEAM_RADIO }}
+        run: |
+          due=false
+          refresh=false
+          run_id=""
+          if [[ "$DATASET" == "update" ]]; then
+            runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=dashboard-clock&per_page=30" --jq '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main")] | sort_by(.created_at) | reverse | .[].workflow_run.id')"
+            for candidate in $runs; do
+              conclusion="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$candidate" --jq .conclusion)"
+              if [[ "$conclusion" == "success" ]]; then run_id="$candidate"; break; fi
+            done
+          fi
+          if [[ "$EVENT" != "schedule" || "$SCHEDULE" != "7,22,37,52 * * * *" ]]; then
+            due=true
+            refresh=true
+          elif [[ -n "$run_id" ]]; then
+            clock_dir="$(mktemp -d)"
+            gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name dashboard-clock --dir "$clock_dir"
+            next="$(jq -r '.nextWake // empty' "$clock_dir/clock.json")"
+            old_radio="$(jq -r '.radio' "$clock_dir/clock.json")"
+            if [[ "$old_radio" != "${RADIO:-false}" || ( "$next" =~ ^[0-9]+$ && "$next" -le "$(date -u +%s)" ) ]]; then
+              due=true
+            fi
+          fi
+          printf 'due=%s\nrefresh=%s\ncalendar_run=%s\n' "$due" "$refresh" "$run_id" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: wake
+    if: needs.wake.outputs.due == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    outputs:
+      deploy: ${{ steps.publication.outputs.deploy }}
+    steps:
+      - name: Check publication options
+        env:
+          APPROVED: ${{ vars.PUBLISH_SEASON_DATA }}
+          EXPORT_RUN: ${{ inputs.export_run_id }}
+          SEASON: ${{ inputs.season }}
+        run: |
+          if [[ "$DATASET" != "demo" && -n "$SEASON" && ! "$SEASON" =~ ^20[0-9]{2}$ ]]; then
+            echo "::error::Select a four-digit season."
+            exit 1
+          fi
+          if [[ ( "$DATASET" == "reuse" || "$DATASET" == "backfill" ) && -z "$SEASON" ]]; then
+            echo "::error::Select the season for this operation."
+            exit 1
+          fi
+          if [[ "$PUBLISH" == "true" && "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Publish from main."
+            exit 1
+          fi
+          if [[ "$DATASET" != "demo" && "$PUBLISH" == "true" && "$APPROVED" != "true" ]]; then
+            echo "::error::Season export publication requires PUBLISH_SEASON_DATA=true."
+            exit 1
+          fi
+          if [[ "$DATASET" == "reuse" && ! "$EXPORT_RUN" =~ ^[0-9]+$ ]]; then
+            echo "::error::Reuse requires the numeric run ID of an approved export."
+            exit 1
+          fi
       - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - name: Restore the saved F1 calendar
+        if: env.DATASET == 'update' && needs.wake.outputs.calendar_run != ''
+        continue-on-error: true
+        uses: actions/download-artifact@v7
         with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: web/package-lock.json
+          name: dashboard-calendar
+          path: data/curated
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.wake.outputs.calendar_run }}
       - uses: actions/setup-python@v6
         with:
           python-version-file: .python-version
           cache: pip
-      - run: npm --prefix web ci
-      - run: npm --prefix web run build
-      - run: npm --prefix web run build:pages
-        env:
-          VITE_REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
       - run: python -m pip install -r requirements.txt
       - name: Export bundled demo
+        if: env.DATASET == 'demo'
         env:
           PYTHONPATH: src
           INCLUDE_REPLAY: ${{ inputs.include_replay }}
         run: |
           options=()
-          if [[ "$INCLUDE_REPLAY" == "true" ]]; then options+=(--include-replay); fi
+          if [[ "$INCLUDE_REPLAY" == "true" ]]; then options+=(--include-replay --fetch-showcase); fi
           python -m f1_pipeline.dashboard.web_server --export web/pages-dist/data "${options[@]}"
+      - name: Backfill and validate season
+        if: env.DATASET == 'backfill'
+        env:
+          PYTHONPATH: src
+          SEASON: ${{ inputs.season }}
+        run: python -m f1_pipeline.dashboard.season_archive --season "$SEASON" --backfill --export web/pages-dist/data
+      - name: Restore approved season export
+        if: env.DATASET == 'reuse'
+        uses: actions/download-artifact@v7
+        with:
+          name: season-export-${{ inputs.season }}
+          path: web/pages-dist/data
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.export_run_id }}
+      - name: Find the last approved dashboard snapshot
+        if: env.DATASET == 'update'
+        id: previous
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SEASON: ${{ inputs.season }}
+          BOOTSTRAP: ${{ inputs.bootstrap }}
+        run: |
+          lookup() {
+            local runs run conclusion
+            runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$1&per_page=100" --jq '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main")] | sort_by(.created_at) | reverse | .[].workflow_run.id')" || return 1
+            for run in $runs; do
+              conclusion="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .conclusion)" || return 1
+              if [[ "$conclusion" == "success" ]]; then printf '%s\n' "$run"; return; fi
+            done
+          }
+          artifact=season-live-export
+          run_id="$(lookup "$artifact")"
+          if [[ -z "$run_id" ]]; then
+            year="${SEASON:-$(date -u +%Y)}"
+            for candidate in "$year" "$((year - 1))"; do
+              artifact="season-export-$candidate"
+              run_id="$(lookup "$artifact")"
+              if [[ -n "$run_id" ]]; then break; fi
+            done
+          fi
+          if [[ -z "$run_id" && "$PUBLISH" == "true" && "$BOOTSTRAP" != "true" ]]; then
+            deployed="$(gh api "repos/$GITHUB_REPOSITORY/deployments?environment=github-pages&per_page=1" --jq length)"
+            if [[ "$deployed" != "0" ]]; then
+              echo "::error::No approved checkpoint was found. Restore an approved export or explicitly bootstrap the season."
+              exit 1
+            fi
+          fi
+          printf 'run_id=%s\nartifact=%s\n' "$run_id" "$artifact" >> "$GITHUB_OUTPUT"
+      - name: Restore the last approved dashboard snapshot
+        if: env.DATASET == 'update' && steps.previous.outputs.run_id != ''
+        uses: actions/download-artifact@v7
+        with:
+          name: ${{ steps.previous.outputs.artifact }}
+          path: web/pages-dist/data
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.previous.outputs.run_id }}
+      - name: Load new sessions and update the static dashboard
+        if: env.DATASET == 'update'
+        id: update
+        env:
+          PYTHONPATH: src
+          SEASON: ${{ inputs.season }}
+          RADIO: ${{ vars.PUBLISH_TEAM_RADIO }}
+          REFRESH_CALENDAR: ${{ needs.wake.outputs.refresh }}
+        run: |
+          options=()
+          if [[ -n "$SEASON" ]]; then options+=(--season "$SEASON" --retry); fi
+          if [[ "$RADIO" == "true" ]]; then options+=(--radio); fi
+          if [[ "$REFRESH_CALENDAR" != "true" ]]; then options+=(--cached-calendar); fi
+          python -m f1_pipeline.dashboard.season_update --export web/pages-dist/data --clock cache/season-jobs/clock.json "${options[@]}"
+      - name: Decide whether to publish a new snapshot
+        id: publication
+        env:
+          CHANGED: ${{ steps.update.outputs.changed }}
+          SCHEDULE: ${{ github.event.schedule }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          deploy=false
+          checkpoint=false
+          if [[ "$PUBLISH" == "true" ]]; then
+            if [[ "$DATASET" != "update" || "$CHANGED" == "true" || "$EVENT" == "workflow_dispatch" ]]; then deploy=true; fi
+            if [[ "$DATASET" == "update" && -f web/pages-dist/data/index.json ]]; then
+              if [[ "$deploy" == "true" || "$SCHEDULE" == "13 3 * * 1,4" ]]; then checkpoint=true; fi
+            fi
+          fi
+          printf 'deploy=%s\ncheckpoint=%s\n' "$deploy" "$checkpoint" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v6
+        if: env.DATASET != 'update' || steps.update.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm --prefix web ci
+        if: env.DATASET != 'update' || steps.update.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
+      - run: npm --prefix web run build
+        if: env.DATASET == 'demo'
+      - run: npm --prefix web run build:pages -- --emptyOutDir false
+        if: env.DATASET != 'update' || steps.update.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
+        env:
+          VITE_REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
+      - name: Check Pages output
+        if: env.DATASET != 'update' || steps.update.outputs.changed == 'true' || steps.publication.outputs.checkpoint == 'true' || github.event_name == 'workflow_dispatch'
+        env:
+          PYTHONPATH: src
+          SEASON: ${{ inputs.season }}
+        run: |
+          test -f web/pages-dist/data/index.json
+          bytes="$(du -sb web/pages-dist | cut -f1)"
+          echo "Static dashboard size: $bytes bytes" >> "$GITHUB_STEP_SUMMARY"
+          test "$bytes" -lt 1000000000
+          if [[ "$DATASET" == "backfill" || "$DATASET" == "reuse" ]]; then
+            python -m f1_pipeline.dashboard.season_archive --season "$SEASON" --verify-export --export web/pages-dist/data
+          elif [[ "$DATASET" == "update" ]]; then
+            python -m f1_pipeline.dashboard.season_update --verify --export web/pages-dist/data
+          fi
+      - name: Keep approved season export for reuse
+        if: env.DATASET == 'backfill' && steps.publication.outputs.deploy == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: season-export-${{ inputs.season }}
+          path: web/pages-dist/data
+          if-no-files-found: error
+      - name: Keep the approved live snapshot for the next update
+        if: steps.publication.outputs.checkpoint == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: season-live-export
+          path: web/pages-dist/data
+          if-no-files-found: error
+          retention-days: 30
+      - name: Save curated calendar tables
+        if: env.DATASET == 'update' && env.PUBLISH == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: dashboard-calendar
+          path: |
+            data/curated/dimensions/season=*/*.parquet
+            data/curated/manifests/master_data_*.json
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Save the next due job time
+        if: env.DATASET == 'update' && env.PUBLISH == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: dashboard-clock
+          path: cache/season-jobs/clock.json
+          if-no-files-found: error
+          retention-days: 30
       - uses: actions/upload-pages-artifact@v4
+        if: steps.publication.outputs.deploy == 'true'
         with:
           path: web/pages-dist
       - uses: actions/upload-artifact@v6
+        if: env.DATASET == 'demo'
         with:
           name: f1-strat-local
           path: |
@@ -58,6 +312,7 @@ jobs:
             requirements.txt
 
   deploy:
+    if: needs.build.outputs.deploy == 'true'
     needs: build
     runs-on: ubuntu-latest
     permissions:
