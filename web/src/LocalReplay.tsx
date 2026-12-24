@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Empty } from "./Analysis";
 import type { JobAction, Meeting, Season, Session } from "./data";
-import { request, time } from "./data";
+import { local, request, time } from "./data";
 import { Replay } from "./Replay";
 
 type Clip = { key: string; driver: number; name: string; team: string | null; time: string; audio: boolean; transcript: string | null };
@@ -18,7 +18,7 @@ function Archive({ session, focus, utc, revision }: {
     const controller = new AbortController();
     request<{ clips: Clip[] }>(`radio/${session.key}`, { signal: controller.signal }).then(data => {
       setClips(data.clips);
-      setStatus("No archived radio clips are available.");
+      setStatus("No radio recordings are available for this session.");
     }).catch(error => { if (!controller.signal.aborted) setStatus(error.message); });
     return () => controller.abort();
   }, [session.key, revision]);
@@ -39,7 +39,9 @@ function Archive({ session, focus, utc, revision }: {
     </div>
     {!clip ? <Empty text={clips.length ? "No clips match this filter." : status} /> :
       <div className="radio-archive-detail">
-        {clip.audio ? <audio controls preload="none" key={clip.key} src={`/api/radio/${session.key}/${clip.key}`} /> : <p>Audio is unavailable for this clip.</p>}
+        {clip.audio ? <audio controls preload="none" key={clip.key}
+          src={local ? `/api/radio/${session.key}/${clip.key}` : `${import.meta.env.BASE_URL}data/radio/${session.key}/${clip.key}.mp3`} />
+          : <p>Audio is unavailable for this clip.</p>}
         <h3>Automatic transcript</h3><p>{parts[page] ?? "No transcript available."}</p>
         {parts.length > 1 && <div className="view-toolbar">
           <button disabled={page === 0} onClick={() => setPart(page - 1)}>Previous part</button>
@@ -52,9 +54,9 @@ function Archive({ session, focus, utc, revision }: {
 
 export function LocalReplay({ data, meeting, session, utc, busy, revision, onJob }: {
   data: Season; meeting?: Meeting; session?: Session; utc: boolean; busy: boolean; revision: number;
-  onJob: (action: JobAction, focus?: number) => void;
+  onJob?: (action: JobAction, focus?: number) => void;
 }) {
-  const [tab, setTab] = useState("Re-Live");
+  const [tab, setTab] = useState(!local && !session?.replay && session?.radio ? "Post-session radio" : "Re-Live");
   const [focus, setFocus] = useState<number>();
   const [end, setEnd] = useState(false);
   const frame = useRef<HTMLIFrameElement>(null);
@@ -87,15 +89,18 @@ export function LocalReplay({ data, meeting, session, utc, busy, revision, onJob
       }}><option value="">All drivers</option>
         {drivers.map(driver => <option key={driver.driver_number} value={driver.driver_number}>{driver.full_name ?? driver.name_acronym}</option>)}
       </select></label>
-      {isRace && <button title="Choose a focus driver to calculate or load the saved strategy" disabled={busy || !session.canLoad || focus === undefined}
-        onClick={() => onJob("race_strategy", focus)}>Calculate race strategy</button>}
-      {tab === "Post-session radio" && <button disabled={busy || !session.canLoad} onClick={() => onJob("team_radio")}>Download team radio</button>}
-      {!session.replay && <button disabled={busy || !session.canLoad} onClick={() => onJob("replay")}>Download replay data</button>}
+      {local && isRace && <button title="Choose a focus driver to calculate or load the saved strategy" disabled={busy || !session.canLoad || focus === undefined}
+        onClick={() => onJob?.("race_strategy", focus)}>Calculate race strategy</button>}
+      {local && tab === "Post-session radio" && <button disabled={busy || !session.canLoad} onClick={() => onJob?.("team_radio")}>Download team radio</button>}
+      {local && !session.replay && <button disabled={busy || !session.canLoad} onClick={() => onJob?.("replay")}>Download replay data</button>}
     </div>
-    {tab === "Post-session radio" && <Archive session={session} focus={focus} utc={utc} revision={revision} />}
+    {tab === "Post-session radio" && (local || session.radio
+      ? <Archive session={session} focus={focus} utc={utc} revision={revision} />
+      : <Empty text="No radio recordings are available for this session." />)}
     {tab === "Recorded timing" && <Replay session={session} utc={utc} />}
     {tab === "Re-Live" && (session.replay
-      ? <iframe ref={frame} title="Re-Live dashboard" className="relive-frame" src={`/api/re-live?${url}`} />
-      : <Empty text="Download replay data to view historical timing and weather." />)}
+      ? <iframe ref={frame} title="Re-Live dashboard" className="relive-frame"
+        src={local ? `/api/re-live?${url}` : `${import.meta.env.BASE_URL}data/re-live/${session.key}.html?${url}`} />
+      : <Empty text={local ? "Download replay data to view historical timing and weather." : "Replay is unavailable for this session."} />)}
   </>;
 }

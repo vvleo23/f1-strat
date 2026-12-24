@@ -27,7 +27,6 @@ const pages = [
   { route: "f1-5", title: "F1.5 results", icon: Trophy },
   { route: "activity", title: "Pipeline activity", icon: ListChecks },
 ] as const;
-const visiblePages = local ? pages : pages.slice(0, 8);
 const repository = import.meta.env.VITE_REPOSITORY_URL || "https://github.com/vvleo23/f1-strat";
 type Route = typeof pages[number]["route"];
 type Location = { route: Route; season?: number; meeting?: number; session?: number };
@@ -36,7 +35,7 @@ function readLocation(): Location {
   const [route, query] = window.location.hash.slice(1).split("?");
   const params = new URLSearchParams(query);
   return {
-    route: visiblePages.find(page => page.route === route)?.route ?? "schedule",
+    route: pages.find(page => page.route === route)?.route ?? "schedule",
     season: Number(params.get("season")) || undefined,
     meeting: Number(params.get("meeting")) || undefined,
     session: Number(params.get("session")) || undefined,
@@ -54,6 +53,8 @@ function href(value: Location) {
 function App() {
   const [location, setLocation] = useState(readLocation);
   const [seasons, setSeasons] = useState<number[]>([]);
+  const [activeSeason, setActiveSeason] = useState<number>();
+  const [pendingSeasons, setPendingSeasons] = useState<number[]>([]);
   const [data, setData] = useState<Season>();
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
@@ -63,7 +64,8 @@ function App() {
   const [jobMessage, setJobMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmation, setConfirmation] = useState<"reload" | null>(null);
-  const year = location.season && seasons.includes(location.season) ? location.season : seasons[0];
+  const year = location.season && seasons.includes(location.season) ? location.season : activeSeason ?? seasons[0];
+  const pending = year !== undefined && pendingSeasons.includes(year);
   const route = location.route;
   const title = pages.find(page => page.route === route)!.title;
   useEffect(() => {
@@ -73,21 +75,23 @@ function App() {
   }, []);
   useEffect(() => {
     const controller = new AbortController();
-    request<{ version: 1; seasons: number[] }>("index", { signal: controller.signal }).then(result => {
+    request<{ version: 1; seasons: number[]; activeSeason?: number; pendingSeasons?: number[] }>("index", { signal: controller.signal }).then(result => {
       setSeasons(result.seasons);
+      setActiveSeason(result.activeSeason);
+      setPendingSeasons(result.pendingSeasons ?? []);
       if (!result.seasons.length) setError("No validated seasons are available.");
     }).catch(reason => { if (!controller.signal.aborted) setError(reason.message); });
     return () => controller.abort();
   }, [reload]);
   useEffect(() => {
-    if (!year) return;
+    if (!year || pending) return;
     const controller = new AbortController();
     setError("");
     request<Season>(`season/${year}`, { signal: controller.signal }).then(setData).catch(reason => {
       if (!controller.signal.aborted) setError(reason.message);
     });
     return () => controller.abort();
-  }, [year, reload]);
+  }, [year, reload, pending]);
   const snapshot = data?.season === year ? data : undefined;
   const current = currentMeeting(snapshot?.meetings ?? []);
   const meeting = snapshot?.meetings.find(row => row.key === location.meeting) ?? current;
@@ -97,8 +101,9 @@ function App() {
   const onMeeting = (selected: Meeting) => go({ route, season: year, meeting: selected.key, session: currentSession(selected)?.key });
   const onSession = (selected: Session) => go({ route, ...context, session: selected.key });
   const openReplay = () => go({ route: "replay", ...context });
-  const nextReplay = snapshot?.meetings.flatMap(row => row.sessions.filter(item => item.replay).map(item => ({ meeting: row.key, session: item }))) ?? [];
-  const replayChoice = session?.replay ? session : location.session ? session : nextReplay[0]?.session;
+  const nextReplay = snapshot?.meetings.flatMap(row => row.sessions.filter(item => item.replay || item.radio).map(item => ({ meeting: row.key, session: item }))) ?? [];
+  const navigation = pages;
+  const replayChoice = session?.replay || session?.radio ? session : location.session ? session : nextReplay[0]?.session;
   const replayMeeting = replayChoice && meeting?.sessions.includes(replayChoice) ? meeting
     : snapshot?.meetings.find(row => replayChoice && row.sessions.includes(replayChoice));
   const qualifyingSessions = meeting?.sessions.filter(row => /qualifying|shootout/i.test(row.name)) ?? [];
@@ -159,7 +164,7 @@ function App() {
     <aside className="sidebar">
       <a className="brand" href={href({ route: "schedule", season: year })}><span className="brand-mark"><Activity size={21} strokeWidth={2.7} /></span><span>F1 <b>STRAT</b></span></a>
       <nav aria-label="Dashboard">
-        {visiblePages.map(page => <a key={page.route} href={href({ route: page.route, ...context,
+        {navigation.map(page => <a key={page.route} href={href({ route: page.route, ...context,
           ...(page.route === "replay" && !session?.replay && nextReplay.length ? { meeting: nextReplay[0].meeting, session: nextReplay[0].session.key } : {}),
         })} aria-current={route === page.route ? "page" : undefined} title={page.title}><page.icon size={17} /><span>{page.title}</span></a>)}
       </nav>
@@ -173,7 +178,7 @@ function App() {
         <div className="breadcrumb"><BarChart3 size={15} /> <span>Dashboard</span><i /> <strong>{title}</strong></div>
         <div className="top-actions">
           {snapshot && <span className="snapshot-label" title={`Snapshot built ${new Date(snapshot.asOf).toLocaleString("en-GB")}`}>
-            <i className={`data-dot ${snapshot.demo ? "partial" : "available"}`} />{snapshot.demo ? "Demo data" : "Local snapshot"}
+            <i className={`data-dot ${snapshot.demo ? "partial" : "available"}`} />{snapshot.demo ? "Demo data" : snapshot.archive?.live ? "Season snapshot" : snapshot.archive ? "Season archive" : "Local snapshot"}
           </span>}
           {local && <button className="icon-button" aria-label="Refresh data" title="Refresh data" onClick={() => setReload(value => value + 1)}><RefreshCw size={15} /></button>}
           <button aria-pressed={utc} className="timezone" onClick={() => setUtc(value => !value)}>{utc ? "UTC" : "Local time"}</button>
@@ -182,9 +187,10 @@ function App() {
           </select>
         </div>
       </header>
-      {!snapshot && <Empty text={error || "Loading the season snapshot…"} />}
+      {!snapshot && <Empty text={pending ? "Calendar not yet available." : error || "Loading the season snapshot…"} />}
       {snapshot && route === "schedule" && (meeting && current
-        ? <Schedule data={snapshot} meeting={meeting} current={current} session={session} utc={utc}
+        ? <Schedule data={snapshot} meeting={meeting} current={current} session={session} utc={utc} repository={repository}
+          predictionSession={predictionSession} revision={reload}
           onMeeting={onMeeting} onSession={onSession} onResults={() => go({ route: "results", ...context })}
           onReplay={openReplay} busy={busy} onLocal={() => setHelp(true)}
           onWeather={() => go({ route: "weather", ...context })} onPrediction={() => go({ route: "prediction", ...context })}
@@ -210,20 +216,24 @@ function App() {
           {route === "driver-stats" && <DriverStats data={snapshot} />}
           {route === "head-to-head" && <HeadToHead data={snapshot} />}
           {route === "pit-stops" && <PitStops data={snapshot} />}
-          {route === "replay" && (local ? <LocalReplay key={replayChoice?.key} data={snapshot}
+          {route === "replay" && (local || replayChoice?.replayFormat === "gzip" || replayChoice?.radio || (snapshot.showcase && snapshot.showcase.race === replayChoice?.key)
+            ? <LocalReplay key={replayChoice?.key} data={snapshot}
             meeting={replayMeeting ?? meeting} session={replayChoice ?? session} utc={utc} busy={busy} revision={reload}
             onJob={(action, focus) => void submit(action, focus, replayChoice ?? session, replayMeeting ?? meeting)} />
             : <Replay key={replayChoice?.key} session={replayChoice} utc={utc} />)}
-          {route === "weather" && <Weather key={meeting?.key} season={snapshot.season} meeting={meeting} revision={reload} utc={utc} />}
+          {route === "weather" && (local || snapshot.archive
+            ? <Weather key={meeting?.key} season={snapshot.season} meeting={meeting} revision={reload} utc={utc} />
+            : <Empty text="Weekend weather is unavailable in this demo." />)}
           {route === "prediction" && <>
             <div className="view-toolbar"><label>Session<select value={predictionSession?.key ?? ""} onChange={event => {
               const choice = qualifyingSessions.find(row => row.key === Number(event.target.value));
               if (choice) onSession(choice);
             }}>{qualifyingSessions.map(row => <option value={row.key} key={row.key}>{row.name}</option>)}</select></label></div>
             <Prediction key={predictionSession?.key} session={predictionSession} busy={busy} revision={reload}
+              showcase={snapshot.showcase?.qualifying === predictionSession?.key}
               onCalculate={() => void submit("qualifying_prediction", undefined, predictionSession)} />
           </>}
-          {route === "f1-5" && <F15 season={snapshot} />}
+          {route === "f1-5" && (local || snapshot.archive ? <F15 season={snapshot} /> : <Empty text="F1.5 is unavailable in this demo." />)}
           {route === "activity" && <PipelineActivity season={snapshot.season} utc={utc} />}
         </div>
       </section>}

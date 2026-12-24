@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Pause, Play, RotateCcw } from "lucide-react";
 import { DataTable, Empty, neutral } from "./Analysis";
 import type { Car, ReplayData, Session } from "./data";
-import { dash, local, request, time } from "./data";
+import { dash, request, time } from "./data";
 
 type PositionedCar = [number, number, number, ...unknown[]];
 function positioned(car: Car): car is Car & PositionedCar {
@@ -24,7 +24,7 @@ export function Replay({ session, utc }: { session?: Session; utc: boolean }) {
   useEffect(() => {
     if (!session?.replay) return;
     const controller = new AbortController();
-    request<ReplayData>(`replay/${session.key}`, { signal: controller.signal }).then(setData).catch(reason => {
+    request<ReplayData>(`replay/${session.key}`, { signal: controller.signal }, session.replayFormat === "gzip").then(setData).catch(reason => {
       if (!controller.signal.aborted) setError(reason.message);
     });
     return () => controller.abort();
@@ -60,7 +60,7 @@ export function Replay({ session, utc }: { session?: Session; utc: boolean }) {
       radius: padding / 17,
     };
   }, [cursor, data, focus, frame]);
-  if (!session?.replay) return <Empty text={local ? "Select a session with loaded replay data from the schedule." : "Replay is available in the local dashboard. A published demo appears here when provided."} />;
+  if (!session?.replay) return <Empty text="Select a session with available replay data from the schedule." />;
   if (!data || !frame) return <Empty text={error || "Loading recorded session…"} />;
   const drivers = new Map(data.drivers.map(row => [row.driver_number, row]));
   const current = Date.parse(frame.time);

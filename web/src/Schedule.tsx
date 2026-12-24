@@ -3,14 +3,16 @@ import { ArrowUpRight, ChevronLeft, ChevronRight, Clock3, Download, Globe2, MapP
 import { Globe } from "./Globe";
 import { day, flag, local, sessionName, time } from "./data";
 import type { JobAction, Meeting, Season, Session } from "./data";
+import { Prediction } from "./LocalAnalysis";
 
-export function Schedule({ data, meeting, current, session, utc, onMeeting, onSession, onResults, onReplay, onJob, busy, onLocal, onWeather, onPrediction }: {
+export function Schedule({ data, meeting, current, session, utc, onMeeting, onSession, onResults, onReplay, onJob, busy, onLocal, onWeather, onPrediction, predictionSession, revision, repository }: {
   data: Season; meeting: Meeting; current: Meeting; session?: Session; utc: boolean;
   onMeeting: (meeting: Meeting) => void; onSession: (session: Session) => void;
   onResults: () => void; onReplay: () => void; onJob: (action: JobAction) => void; busy: boolean;
   onLocal: () => void;
   onWeather: () => void;
   onPrediction: () => void;
+  predictionSession?: Session; revision: number; repository: string;
 }) {
   const rail = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -24,7 +26,7 @@ export function Schedule({ data, meeting, current, session, utc, onMeeting, onSe
   const statusLabel = cancelled ? "Cancelled" : selectedIsCurrent ? Date.parse(meeting.start ?? "") > Date.now() ? "Next round" : "Current round" : meeting.status;
   const markerCount = data.meetings.filter(row => row.lat !== null && row.lon !== null && row.status !== "cancelled").length;
   return <section className="schedule" aria-label="Season schedule">
-    <div className="schedule-main">
+    <div className={`schedule-main${local ? "" : " public-schedule"}`}>
       <div className="schedule-heading">
         <p className="eyebrow"><Globe2 size={14} /> {data.season} season</p>
         <h1>Race calendar</h1>
@@ -44,6 +46,7 @@ export function Schedule({ data, meeting, current, session, utc, onMeeting, onSe
             {meeting.lengthKm !== null && <span>{meeting.lengthKm.toFixed(3)} km</span>}
             {meeting.elevation !== null && <span>Model-grid elevation {Math.round(meeting.elevation)} m</span>}
           </div>
+          {data.archive && <div className="toolbar-note">{data.archive.scoringAvailable}/{data.archive.scoringTotal} scoring sessions · Updated {day(data.asOf, utc)}</div>}
         </div>
         <div className="schedule-label"><h3>Weekend schedule</h3><span><Clock3 size={12} /> {utc ? "UTC" : "Local time"}</span></div>
         <div className="session-list">
@@ -51,14 +54,15 @@ export function Schedule({ data, meeting, current, session, utc, onMeeting, onSe
             aria-pressed={row.id === session?.id}>
             <span><i className={`data-dot ${row.dataStatus}`} title={`Session data ${row.dataStatus}`} aria-hidden="true" />
               {sessionName(row.name)}<span className="visually-hidden">Data {row.dataStatus}</span></span>
-            <time dateTime={row.start ?? undefined}>{row.status === "cancelled" ? "Cancelled" : time(row.start, utc)}</time>
+            <time dateTime={row.start ?? undefined}>{row.status === "cancelled" ? "Cancelled"
+              : row.start ? `${day(row.start, utc)} · ${time(row.start, utc)}` : "Time unavailable"}</time>
           </button>)}
           {!meeting.sessions.length && <span className="muted">Schedule unavailable</span>}
         </div>
         {session && <div className="event-actions">
           <div className="action-line">
             <button onClick={onResults}>Results <ArrowUpRight size={13} /></button>
-            {session.replay ? <button className="primary" onClick={onReplay}><Play size={13} /> Replay</button>
+            {session.replay || session.radio ? <button className="primary" onClick={onReplay}><Play size={13} /> {session.replay ? "Replay" : "Team radio"}</button>
               : local ? <button disabled={busy || !session.canLoad} onClick={() => onJob("replay")}><Download size={13} /> Replay data</button>
               : <button onClick={onLocal}>Local replay <ArrowUpRight size={13} /></button>}
           </div>
@@ -72,8 +76,25 @@ export function Schedule({ data, meeting, current, session, utc, onMeeting, onSe
             {/qualifying|shootout/i.test(session.name) ? <button onClick={onPrediction}>Qualifying prediction</button>
               : <button disabled={busy || !session.canLoad} onClick={() => onJob("team_radio")}>Download team radio</button>}
           </div>}
+          {!local && data.archive && <div className="action-line"><button onClick={onWeather}>Weekend weather</button></div>}
         </div>}
       </aside>
+      {!local && <aside className="weekend-details panel" aria-label="Weekend results and qualifying prediction">
+        <h3>{session ? `${sessionName(session.name)} results` : "Session results"}</h3>
+        <div className="weekend-table">
+          {session?.results.length ? <ol className="weekend-results">
+            {[...session.results].sort((a, b) => (a.position ?? Infinity) - (b.position ?? Infinity)).map(row => {
+              const driver = session.roster[row.driver_number] ?? data.drivers[row.driver_number];
+              return <li key={row.driver_number}><span>{row.position ?? "–"}</span>{driver?.full_name ?? `#${row.driver_number}`}</li>;
+            })}
+          </ol> : <p className="muted">{session?.end && Date.parse(session.end) > Date.now() ? "Results pending." : "Results unavailable."}</p>}
+        </div>
+        <h3>{predictionSession ? `${sessionName(predictionSession.name)} prediction` : "Qualifying prediction"}</h3>
+        <Prediction key={predictionSession?.key} session={predictionSession} revision={revision}
+          showcase={data.showcase?.qualifying === predictionSession?.key} compact />
+        <button onClick={onPrediction}>Prediction details <ArrowUpRight size={13} /></button>
+        <p className="project-source">OpenF1 timing and classification with forecasts from Open-Meteo. <a href={`${repository}#project-goal`}>About the pipeline</a></p>
+      </aside>}
     </div>
     <div className="calendar">
       <div className="calendar-label"><span>Season rounds</span><div>

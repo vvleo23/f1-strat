@@ -77,8 +77,9 @@ export function Results({ data, meeting, session, utc, onMeeting, onSession }: {
       Team: (session?.roster[row.driver_number] ?? data.drivers[row.driver_number])?.team_name,
       ...(withGrid ? { Grid: grid.get(row.driver_number), Change: positionChange(grid.get(row.driver_number), row.position, row.dns || row.dsq) } : {}),
       ...(withQuali ? { Qualifying: qualiRanks.get(row.driver_number), Change: positionChange(qualiRanks.get(row.driver_number), row.position, row.dns || row.dsq) } : {}),
-      [qualifying ? "Time" : "Time / gap"]: row.gap_to_leader_raw
-        ?? (row.duration_raw?.startsWith("[") ? formatQualifying(row.duration_raw) : row.duration_raw),
+      [qualifying ? "Time" : "Time / gap"]: qualifying
+        ? formatQualifying(row.duration_raw)
+        : row.gap_to_leader_raw ?? row.duration_raw,
       ...(qualifying ? {} : { Points: row.points }),
       Status: row.dsq ? "DSQ" : row.dns ? "DNS" : row.dnf ? "DNF" : dash,
     }),
@@ -105,13 +106,16 @@ function positionChange(grid: number | null | undefined, finish: number | null, 
   return change > 0 ? "+" + change : String(change);
 }
 
-function formatQualifying(raw: string) {
+function formatQualifying(raw: string | null) {
+  if (!raw) return dash;
   try {
-    const values: unknown[] = JSON.parse(raw);
-    const present = values.filter((value): value is number => typeof value === "number");
+    const parsed: unknown = JSON.parse(raw);
+    const values = Array.isArray(parsed) ? parsed : [parsed];
+    const present = values.filter((value): value is number => typeof value === "number" && Number.isFinite(value) && value > 0);
     const last = present.at(-1);
     if (last == null) return dash;
-    return `${Math.floor(last / 60)}:${(last % 60).toFixed(3).padStart(6, "0")}`;
+    const millis = Math.round(last * 1000);
+    return `${Math.floor(millis / 60000)}:${((millis % 60000) / 1000).toFixed(3).padStart(6, "0")}`;
   } catch {
     return dash;
   }
@@ -286,12 +290,13 @@ export function HeadToHead({ data }: { data: Season }) {
     <div className="view-toolbar"><Segments values={["Race", "Qualifying"]} value={kind} setValue={setKind} />
       <label>Format<select value={format} onChange={event => setFormat(event.target.value)}><option>Combined</option><option>Grand Prix</option><option>Sprint</option></select></label>
       <label>Conditions<select value={condition} onChange={event => setCondition(event.target.value)}><option>Overall</option><option>Dry</option><option>Wet</option></select></label></div>
-    {selected && pairs.has(selected) ? <TeammateDetails key={selected} data={data} pair={pairs.get(selected)!} onBack={() => setSelected("")} />
+    {selected && pairs.has(selected) ? <TeammateDetails key={selected} data={data} pair={pairs.get(selected)!}
+      kind={kind.toLowerCase()} format={format.toLowerCase().replace(" ", "-")} condition={condition} onBack={() => setSelected("")} />
       : <DataTable key={`${kind}${condition}${format}`} rows={[...pairs.entries()].sort((a, b) => b[1].total - a[1].total).map(([key, row]) => ({
       key, cells: cells({ Constructor: row.team, Driver: <DriverName data={data} number={row.first} />,
         Score: <span className="versus" style={{ borderColor: data.teams[row.team] }}>{row.firstWins} <span>:</span> {row.secondWins}</span>,
         Teammate: <DriverName data={data} number={row.second} />, Sessions: row.total,
-        ...(local ? { Details: <button onClick={() => setSelected(key)}>Compare</button> } : {}),
+        ...(local || data.archive ? { Details: <button onClick={() => setSelected(key)}>Compare</button> } : {}),
       }),
     }))} empty="No comparable teammate results are available for this selection." />}
   </>;
@@ -299,25 +304,27 @@ export function HeadToHead({ data }: { data: Season }) {
 
 type MetricRow = { metric: string; first: Record<string, string>; second: Record<string, string> };
 
-function TeammateDetails({ data, pair, onBack }: {
-  data: Season; pair: { first: number; second: number; team: string }; onBack: () => void;
+function TeammateDetails({ data, pair, kind, format, condition, onBack }: {
+  data: Season; pair: { first: number; second: number; team: string }; kind: string; format: string; condition: string; onBack: () => void;
 }) {
-  const [condition, setCondition] = useState("Overall");
-  const [rows, setRows] = useState<MetricRow[]>([]);
-  const [message, setMessage] = useState("Reading teammate comparison…");
+  const [comparison, setComparison] = useState<{ key: string; rows: MetricRow[]; message?: string }>();
+  const key = `${pair.team}:${pair.first}:${pair.second}:${kind}:${format}`;
+  const current = comparison?.key === key ? comparison : undefined;
   useEffect(() => {
     const controller = new AbortController();
-    const params = new URLSearchParams({ team: pair.team, first: String(pair.first), second: String(pair.second) });
-    request<{ rows: MetricRow[] }>(`teammates/${data.season}?${params}`, { signal: controller.signal }).then(result => {
-      setRows(result.rows);
-      setMessage("No teammate metrics are available.");
-    }).catch(error => { if (!controller.signal.aborted) setMessage(error.message); });
+    const params = new URLSearchParams({ team: pair.team, first: String(pair.first), second: String(pair.second), kind, format });
+    const path = `teammates/${data.season}`;
+    const load = local
+      ? request<{ rows: MetricRow[] }>(`${path}?${params}`, { signal: controller.signal }).then(result => result.rows)
+      : request<Record<string, MetricRow[]>>(path, { signal: controller.signal }).then(result => result[key] ?? []);
+    load.then(rows => setComparison({ key, rows }))
+      .catch(error => { if (!controller.signal.aborted) setComparison({ key, rows: [], message: error.message }); });
     return () => controller.abort();
-  }, [data.season, pair.team, pair.first, pair.second]);
+  }, [data.season, key, kind, format, pair.team, pair.first, pair.second]);
   return <>
-    <div className="view-toolbar"><button onClick={onBack}>Back to all teams</button>
-      <Segments values={["Overall", "Dry", "Wet"]} value={condition} setValue={setCondition} /></div>
-    <DataTable key={condition} empty={message} rows={rows.filter(row => row.first[condition] || row.second[condition]).map(row => ({
+    <div className="view-toolbar"><button onClick={onBack}>Back to all teams</button></div>
+    <DataTable key={condition} empty={current ? current.message ?? "No teammate metrics are available." : "Reading teammate comparison…"} rows={(current?.rows ?? []).filter(row =>
+      [row.first[condition], row.second[condition]].some(value => value && value !== dash)).map(row => ({
       key: row.metric, cells: cells({
         Metric: row.metric, [data.drivers[pair.first]?.full_name ?? "#" + pair.first]: row.first[condition],
         [data.drivers[pair.second]?.full_name ?? "#" + pair.second]: row.second[condition],

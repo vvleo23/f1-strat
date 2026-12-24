@@ -28,6 +28,9 @@ export type Session = {
   dataStatus: Status;
   canLoad: boolean;
   replay: boolean;
+  replayFormat?: "gzip";
+  prediction?: boolean;
+  radio?: boolean;
   condition: string | null;
   roster: Record<number, Driver>;
   results: Result[];
@@ -69,6 +72,8 @@ export type Season = {
   season: number;
   asOf: string;
   demo: boolean;
+  showcase?: { race: number; qualifying: number };
+  archive?: { scoringAvailable: number; scoringTotal: number; live?: boolean };
   meetings: Meeting[];
   drivers: Record<number, Driver>;
   teams: Record<string, string>;
@@ -101,14 +106,16 @@ export type JobAction = "core" | "reload" | "replay" | "weekend" | "team_radio" 
 export const local = import.meta.env.MODE !== "pages";
 export const dash = "—";
 
-export async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const url = local ? `/api/${path}` : `${import.meta.env.BASE_URL}data/${path}.json`;
+export async function request<T>(path: string, init?: RequestInit, compressed = false): Promise<T> {
+  const packed = !local && compressed;
+  const url = local ? `/api/${path}` : `${import.meta.env.BASE_URL}data/${path}.json${packed ? ".gz" : ""}`;
   const response = await fetch(url, init);
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     throw new Error(body?.error || "This data is unavailable.");
   }
-  const body = await response.json();
+  const json = packed && response.body ? new Response(response.body.pipeThrough(new DecompressionStream("gzip"))) : response;
+  const body = await json.json();
   if ("version" in body && body.version !== 1) throw new Error("This data version is unsupported.");
   return body;
 }

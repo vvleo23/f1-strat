@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { DataTable, Empty } from "./Analysis";
 import type { Meeting, Season, Session } from "./data";
-import { dash, day, request, sessionName, time } from "./data";
+import { dash, day, local, request, sessionName, time } from "./data";
+import { scoreF15, type F15ScoringRows } from "./f15";
 
 type Value = string | number | null;
 type RecordRow = Record<string, Value>;
@@ -35,18 +36,21 @@ function useLocal<T>(path: string | null, revision = 0, poll = 0) {
 export function Weather({ season, meeting, utc, revision }: {
   season: number; meeting?: Meeting; utc: boolean; revision: number;
 }) {
-  const { data, error } = useLocal<{ rows: { session: string; start: string | null; forecast: RecordRow | null }[] }>(
+  const { data, error } = useLocal<{ rows: { session: string; start: string | null; forecast: RecordRow | null; observed: RecordRow | null }[] }>(
     meeting ? `weather/${season}/${meeting.key}` : null, revision,
   );
   return <>
     <div className="view-toolbar"><strong>{meeting?.name}</strong><span className="toolbar-note">
-      Forecast at scheduled session starts · {utc ? "UTC" : "Local time"} · <a href="https://open-meteo.com/">Open-Meteo</a>
+      {utc ? "UTC" : "Local time"} · Observations by <a href="https://openf1.org/">OpenF1</a> · Forecasts by <a href="https://open-meteo.com/">Open-Meteo</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, interpolated where needed)
     </span></div>
+    {!local && data?.rows.some(row => !row.forecast) && <span className="toolbar-note">Forecasts require a documented publication time.</span>}
     <DataTable empty={error || (data ? "No session schedule is available." : "Reading weather snapshots…")} rows={(data?.rows ?? []).map((row, index) => ({
       key: index, cells: makeCells({
-        Session: sessionName(row.session), Start: time(row.start, utc), "Air °C": number(row.forecast?.temperature),
-        "Rain mm": number(row.forecast?.rain), "Wind m/s": number(row.forecast?.wind_speed_ms),
-        "Wind °": number(row.forecast?.wind_direction, 0), Forecast: row.forecast ? "Available" : "Unavailable",
+        Session: sessionName(row.session), Start: time(row.start, utc),
+        Observed: typeof row.observed?.event_time === "string" ? time(row.observed.event_time, utc) : dash,
+        "Observed air °C": number(row.observed?.air_temperature), "Observed track °C": number(row.observed?.track_temperature),
+        "Forecast air °C": number(row.forecast?.temperature), "Forecast rain mm": number(row.forecast?.rain),
+        "Forecast wind m/s": number(row.forecast?.wind_speed_ms),
       }),
     }))} />
   </>;
@@ -54,20 +58,39 @@ export function Weather({ season, meeting, utc, revision }: {
 
 type PredictionData = { rows: RecordRow[]; metrics: RecordRow[]; decisionTime?: string; status: string; reasons?: string[] };
 
-export function Prediction({ session, busy, onCalculate, revision }: {
-  session?: Session; busy: boolean; onCalculate: () => void; revision: number;
+export function Prediction({ session, busy, onCalculate, revision, showcase = false, compact = false }: {
+  session?: Session; busy?: boolean; onCalculate?: () => void; revision: number; showcase?: boolean; compact?: boolean;
 }) {
-  const { data, error } = useLocal<PredictionData>(session ? `prediction/${session.key}` : null, revision);
+  const { data, error } = useLocal<PredictionData>(
+    session && (local || showcase || session.prediction) ? `prediction/${session.key}` : null, revision,
+  );
   const [mode, setMode] = useState("Grid comparison");
   const [focus, setFocus] = useState("");
-  const rows = [...data?.rows ?? []].sort((a, b) => Number(a.actual_position ?? a.predicted_position ?? Infinity) - Number(b.actual_position ?? b.predicted_position ?? Infinity));
+  const actual = new Map(session?.results.map(row => [row.driver_number, row.position]));
+  const rows: RecordRow[] = (data?.rows ?? []).map(row => {
+    if (local || showcase) return row;
+    const position = actual.get(Number(row.driver_number)) ?? null;
+    return {
+      ...row, actual_position: position,
+      baseline_position_error: position !== null && typeof row.baseline_position === "number" ? Math.abs(position - row.baseline_position) : null,
+      complex_position_error: position !== null && typeof row.predicted_position === "number" ? Math.abs(position - row.predicted_position) : null,
+    };
+  });
+  rows.sort((a, b) => Number(a.predicted_position ?? Infinity) - Number(b.predicted_position ?? Infinity));
   const selected = rows.find(row => String(row.driver_number) === focus) ?? rows[0];
   return <>
     <div className="view-toolbar">
-      <button className="primary" disabled={!session?.start || session.status === "cancelled" || busy} onClick={onCalculate}>Calculate qualifying prediction</button>
+      {local ? <button className="primary" disabled={!session?.start || session.status === "cancelled" || busy} onClick={onCalculate}>Calculate qualifying prediction</button>
+        : <span className="toolbar-note">{showcase ? "Historical prediction" : "Pre-qualifying prediction"}</span>}
       {data && <span className={`status ${data.status === "partial" ? "highlight" : ""}`}>{data.status}</span>}
       {data?.decisionTime && <span className="toolbar-note">Decision time · {day(data.decisionTime, true)} · {time(data.decisionTime, true)} UTC</span>}
     </div>
+    {compact && <div className="weekend-table"><DataTable empty={error || "Prediction is unavailable."}
+      rows={rows.map(row => ({ key: String(row.driver_number), cells: makeCells({
+        Driver: row.name_acronym ?? row.driver_number, Prediction: row.predicted_position ?? dash,
+        Actual: row.actual_position ?? dash, Error: row.complex_position_error ?? dash,
+      }) }))} /></div>}
+    {!compact && <>
     {data?.reasons?.length ? <span className="toolbar-note" title={data.reasons.join(" ")}>{data.reasons[0]}</span> : null}
     {!!data?.metrics.length && <div className="metrics-strip">{data.metrics.map(row => <div key={row.model}>
       <strong>{row.model}</strong><span>Mean position error <b>{number(row.position_mae, 2)}</b></span>
@@ -96,7 +119,9 @@ export function Prediction({ session, busy, onCalculate, revision }: {
           "Top 10": percent(row.top_10_probability), "Top 5": percent(row.top_5_probability), Sessions: row.evidence_count, Status: row.row_status,
         }),
       }))} />}
-    </> : <Empty text={error || (!session ? "Select a qualifying session." : data ? "No qualifying prediction has been saved for this session." : "Reading prediction snapshot…")} />}
+    </> : <Empty text={error || (!session ? "Select a qualifying session." : data || (!local && !session.prediction && !showcase)
+      ? "No qualifying prediction has been saved for this session." : "Reading prediction snapshot…")} />}
+    </>}
   </>;
 }
 
@@ -104,6 +129,7 @@ type F15Data = {
   teams: string[]; excluded: string[]; drivers: { driver_number: number; full_name: string }[];
   sessions: { session_id: string; meeting_id: string; session_name: string; session_kind: string; data_status: string }[];
   results: RecordRow[]; driverStandings: RecordRow[]; constructorStandings: RecordRow[];
+  scoringResults?: F15ScoringRows; pointsBySession?: Record<string, number[]>;
 };
 
 export function F15({ season }: { season: Season }) {
@@ -115,14 +141,17 @@ export function F15({ season }: { season: Season }) {
   if (teams !== undefined) params.set("custom", "1");
   teams?.forEach(team => params.append("team", team));
   drivers.forEach(driver => params.append("driver", driver));
-  const { data, error } = useLocal<F15Data>(`f1-5/${season.season}?${params}`);
-  if (!data) return <Empty text={error || "Loading F1.5 results…"} />;
+  const { data, error } = useLocal<F15Data>(`f1-5/${season.season}${local ? `?${params}` : ""}`);
+  const selectedTeams = teams ?? data?.excluded;
+  const scored = useMemo(() => !local && data?.scoringResults && data.pointsBySession
+    ? scoreF15(data.scoringResults, data.pointsBySession, selectedTeams ?? [], drivers) : data,
+  [data, selectedTeams, drivers]);
+  if (!data || !scored || !selectedTeams) return <Empty text={error || "Loading F1.5 results…"} />;
   const chosen = session || data.sessions.findLast(item => item.data_status !== "unavailable")?.session_id;
   const byName = new Map(data.drivers.map(row => [row.driver_number, row.full_name]));
-  const rows = view === "Session" ? data.results.filter(row => row.session_id === chosen) :
-    view === "Drivers" ? data.driverStandings : data.constructorStandings;
+  const rows: RecordRow[] = view === "Session" ? scored.results.filter(row => row.session_id === chosen) :
+    view === "Drivers" ? scored.driverStandings : scored.constructorStandings;
   const toggle = (values: string[], entry: string) => values.includes(entry) ? values.filter(value => value !== entry) : [...values, entry];
-  const selectedTeams = teams ?? data.excluded;
   const covered = data.sessions.filter(item => item.data_status !== "unavailable");
   return <>
     <div className="view-toolbar">
@@ -160,9 +189,9 @@ export function Activity({ season, utc }: { season: number; utc: boolean }) {
     activity: RecordRow[]; coverage: RecordRow[]; bytesOnDisk: number; activeRows: number;
     progress: Record<string, { name: string; status: string; events: RecordRow[] }>;
   }>(
-    `activity/${season}`, 0, 2500,
+    `activity/${season}`, 0, local ? 2500 : 0,
   );
-  const [view, setView] = useState("Live jobs");
+  const [view, setView] = useState(local ? "Live jobs" : "All activity");
   const [filter, setFilter] = useState("All");
   const [job, setJob] = useState("");
   const progress = Object.entries(data?.progress ?? {});
@@ -172,7 +201,7 @@ export function Activity({ season, utc }: { season: number; utc: boolean }) {
   const active = progress.filter(([, entry]) => entry.status === "running").length;
   return <>
     <div className="view-toolbar">
-      <div className="segments">{["Live jobs", "Season coverage", "Timeline", "All activity"].map(item =>
+      <div className="segments">{(local ? ["Live jobs", "Season coverage", "Timeline", "All activity"] : ["Timeline", "All activity"]).map(item =>
         <button key={item} aria-pressed={view === item} onClick={() => setView(item)}>{item}</button>)}</div>
       {view === "Live jobs" && current && <label>Job<select value={current[0]} onChange={event => setJob(event.target.value)}>
         {progress.map(([id, value]) => <option key={id} value={id}>{value.name} · {value.status}</option>)}
