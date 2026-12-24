@@ -842,6 +842,7 @@ def build_qualifying_prediction(
     *,
     artifact_dir: Path = ARTIFACTS_DIR,
     manifest_dir: Path = CURATED_DATA_DIR / "manifests",
+    trigger_type: str = "manual_pre_session",
 ) -> tuple[dict[str, Any], Path]:
     selection = pipeline_manifest.get("selection", {})
     context = pipeline_manifest.get("context") or {}
@@ -997,7 +998,7 @@ def build_qualifying_prediction(
         "target_session_key": int(target_session_key),
         "decision_time": decision_time.isoformat(),
         "trigger_id": calculation_id,
-        "trigger_type": "manual_pre_session",
+        "trigger_type": trigger_type,
         "calculated_at": calculated_at,
         "feature_version": FEATURE_VERSION,
         "calculation_version": CALCULATION_VERSION,

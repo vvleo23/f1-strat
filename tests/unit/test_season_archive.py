@@ -1,0 +1,158 @@
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+
+import pandas as pd
+
+from f1_pipeline.dashboard.read_models import DashboardDataError
+from f1_pipeline.dashboard.season_archive import validate_archive
+from f1_pipeline.dashboard.season_update import merge_snapshot, next_pipeline_wake, pending_sessions, pre_qualifying_training, update_index
+from f1_pipeline.dashboard.season_media import read_json
+from f1_pipeline.persistence import atomic_json
+from f1_pipeline.dashboard.web_extras import teammate_metrics
+from f1_pipeline.sources.openf1_weekend import plan_weekend_sessions
+from f1_pipeline.sources.wikidata import load_reviewed_circuits, meeting_host, reviewed_host_matches
+
+
+class SeasonArchiveTests(unittest.TestCase):
+    def test_rollover_keeps_previous_results_until_the_first_session_week(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            atomic_json({"version": 1, "seasons": [2026]}, root / "index.json")
+            race = {"id": "race", "results": [{"position": 1}]}
+            atomic_json({"season": 2026, "meetings": [{"sessions": [race]}]}, root / "season/2026.json")
+            january = pd.Timestamp("2027-01-01T00:00:00Z")
+            self.assertTrue(update_index(root, january, 2027))
+            self.assertEqual(read_json(root / "index.json", {}), {
+                "version": 1, "seasons": [2027, 2026], "activeSeason": 2026, "pendingSeasons": [2027],
+            })
+            sessions = [
+                {"start": "2027-02-26T14:00:00Z", "status": "cancelled"},
+                {"start": "2027-03-05T14:00:00Z", "status": "planned"},
+            ]
+            atomic_json({"season": 2027, "meetings": [{"status": "planned", "sessions": sessions}]}, root / "season/2027.json")
+            self.assertTrue(update_index(root, pd.Timestamp("2027-02-28T23:59:59Z"), 2027))
+            self.assertEqual(read_json(root / "index.json", {})["activeSeason"], 2026)
+            self.assertTrue(update_index(root, pd.Timestamp("2027-03-01T00:00:00Z"), 2027))
+            self.assertEqual(read_json(root / "index.json", {})["activeSeason"], 2027)
+
+    def test_next_job_waits_until_the_first_session_week(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            practice = {"id": "practice", "key": 12, "name": "Practice 1", "type": "Practice", "status": "planned",
+                        "start": "2036-03-07T03:00:00Z", "end": "2036-03-07T04:00:00Z", "results": [],
+                        "roster": {}, "dataStatus": "unavailable"}
+            atomic_json({"season": 2036, "meetings": [{"status": "planned", "sessions": [practice]}]}, root / "season/2036.json")
+            self.assertEqual(next_pipeline_wake(root, pd.Timestamp("2036-01-01T00:00:00Z"), radio=False),
+                             pd.Timestamp("2036-03-03T00:00:00Z"))
+            self.assertEqual(next_pipeline_wake(root, pd.Timestamp("2036-03-03T00:00:00Z"), radio=False),
+                             pd.Timestamp("2036-03-06T03:00:00Z"))
+
+    def test_sprint_prediction_window_needs_available_practice_and_closes_at_start(self):
+        target = {"name": "Sprint Qualifying", "type": "Qualifying", "start": "2027-04-04T15:00:00Z"}
+        first = {"name": "Practice 1", "type": "Practice", "end": "2027-04-04T13:00:00Z", "status": "completed"}
+        cancelled = {"name": "Practice 2", "type": "Practice", "end": "2027-04-04T14:00:00Z", "status": "cancelled"}
+        sessions = [first, cancelled]
+        self.assertIsNone(pre_qualifying_training(target, sessions, pd.Timestamp("2027-04-04T13:29:00Z")))
+        self.assertEqual(pre_qualifying_training(target, sessions, pd.Timestamp("2027-04-04T14:45:00Z")), first)
+        self.assertIsNone(pre_qualifying_training(target, sessions, pd.Timestamp(target["start"])))
+
+    def test_practice_replay_can_use_location_without_recorded_order(self):
+        practice, = plan_weekend_sessions([{
+            "source_session_key": 10, "session_type": "Practice", "session_name": "Practice 1",
+        }], purpose="replay")
+        self.assertIn("location", practice["required_endpoints"])
+        self.assertIn("position", practice["optional_endpoints"])
+
+    def test_scoring_results_and_final_snapshot_are_required(self):
+        session_id = "openf1:session:10"
+        calendar = pd.DataFrame([{
+            "session_id": session_id, "session_kind": "race", "scheduled_end_utc": "2026-12-06T15:00:00Z",
+        }])
+        driver = {"driver_number": 12, "position": 1, "points": 25, "dns": False, "dsq": False}
+        session = {"id": session_id, "results": [driver]}
+        standing = {"position_current": 1, "points_current": 25, "session_id": session_id}
+        data = {
+            "meetings": [{"sessions": [session]}],
+            "drivers": {12: {"name_acronym": "ANT"}},
+            "driverStandings": {"rows": [{**standing, "driver_number": 12}]},
+            "constructorStandings": {"rows": [{**standing, "team_name": "Mercedes"}]},
+        }
+        reference = {"race_count": 1, "final_session": 10, "drivers": [["ANT", 25]], "constructors": [["Mercedes", 25]]}
+        self.assertEqual(validate_archive(data, calendar, reference)["scoringAvailable"], 1)
+        session["results"] = []
+        with self.assertRaisesRegex(DashboardDataError, "Missing or invalid scoring results: 10"):
+            validate_archive(data, calendar, reference)
+
+    def test_archive_uses_core_facts_and_omits_recordings(self):
+        (plan,) = plan_weekend_sessions(
+            [{"source_session_key": 10, "session_name": "Race", "session_type": "Race"}],
+            purpose="season_archive",
+        )
+        self.assertTrue({"pit", "championship_drivers", "championship_teams"} <= set(plan["optional_endpoints"]))
+        self.assertTrue({"location", "team_radio"} <= set(plan["skipped_endpoints"]))
+
+    def test_reviewed_sepang_host_preserves_the_relocated_meeting(self):
+        mappings, _ = load_reviewed_circuits()
+        self.assertEqual(meeting_host(1308, 12), ("Malaysia", "MY"))
+        self.assertTrue(reviewed_host_matches(mappings[12], "Malaysia"))
+        self.assertFalse(reviewed_host_matches(mappings[12], "Bahrain"))
+        self.assertIsNone(meeting_host(1308, 63))
+
+    def test_comparison_respects_qualifying_and_sprint_scope(self):
+        roster = {1: {"team_name": "Team"}, 2: {"team_name": "Team"}}
+        result = [{"driver_number": 1, "position": 1}, {"driver_number": 2, "position": 2}]
+        data = {"meetings": [{"circuit": "Track", "sessions": [
+            {"id": str(i), "name": name, "results": result, "roster": roster, "condition": "Dry", "airTemperature": None}
+            for i, name in enumerate(("Qualifying", "Sprint Qualifying", "Race"))
+        ]}]}
+        rows = teammate_metrics(2026, 1, 2, "Team", "qualifying", "sprint", data=data)["rows"]
+        counts = {row["metric"]: row["first"]["Overall"] for row in rows}
+        self.assertEqual(counts["Qualifying sessions"], "1")
+        self.assertEqual(counts["Races"], "—")
+
+    def test_scheduled_refresh_loads_only_due_sessions_with_gaps(self):
+        sessions = pd.DataFrame([
+            {
+                "session_id": f"openf1:session:{number}", "meeting_id": "openf1:meeting:100",
+                "session_name": name, "scheduled_end_utc": f"2027-04-04T{hour:02}:00:00Z",
+                "superseded_by_session_id": None, "is_cancelled": False, "status": "completed",
+            }
+            for number, name, hour in ((1, "Practice 1", 10), (2, "Qualifying", 11), (3, "Race", 12))
+        ])
+        previous = {"meetings": [{"sessions": [{
+            "id": "openf1:session:1", "dataStatus": "available", "roster": {"12": {}},
+        }]}]}
+        catalog = SimpleNamespace(sessions=sessions)
+        now = pd.Timestamp("2027-04-04T12:15:00Z")
+        self.assertEqual(pending_sessions(catalog, now, previous), {100: [1, 2]})
+
+    def test_refresh_preserves_complete_results_and_standings_on_partial_fetch(self):
+        race_id = "openf1:session:10"
+        race = {
+            "id": race_id, "name": "Race", "start": "2027-04-04T10:00:00Z", "end": "2027-04-04T12:00:00Z",
+            "status": "completed", "dataStatus": "available", "roster": {},
+            "results": [{"driver_number": 12, "position": 1, "points": 25, "dns": False, "dsq": False},
+                        {"driver_number": 1, "position": 2, "points": 18, "dns": False, "dsq": False}],
+        }
+        rows = [
+            {"session_id": race_id, "driver_number": 12, "position_current": 1, "points_current": 25},
+            {"session_id": race_id, "driver_number": 1, "position_current": 2, "points_current": 18},
+        ]
+        meeting = {"key": 100, "circuitId": "circuit:1", "lat": 47.0, "lon": 19.0}
+        previous = {
+            "meetings": [{**meeting, "sessions": [race]}], "drivers": {}, "teams": {},
+            "driverStandings": {"rows": rows, "history": rows},
+            "constructorStandings": {"rows": [], "history": []},
+        }
+        current = {
+            **previous, "meetings": [{**meeting, "lat": None, "lon": None, "sessions": [{
+                **race, "results": race["results"][:1], "dataStatus": "partial",
+            }]}],
+            "driverStandings": {"rows": rows[:1], "history": rows[:1]},
+        }
+        merge_snapshot(previous, current)
+        self.assertEqual(current["meetings"][0]["lat"], 47.0)
+        self.assertEqual(current["meetings"][0]["sessions"][0]["results"], race["results"])
+        self.assertEqual(current["driverStandings"]["rows"], rows)
