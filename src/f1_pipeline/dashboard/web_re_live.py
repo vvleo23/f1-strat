@@ -162,6 +162,15 @@ html, body { height: 100%; margin: 0; overflow: hidden; color-scheme: dark; font
   .weather-current, .forecast-tile { padding: 4px; }
   .weather-secondary, .tile-secondary { line-height: 1.15; }
 }
+@media (max-width: 570px) {
+  .relive-shell { grid-template-rows: auto minmax(0, 1fr) 70px; }
+  .forecast-grid { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(100px, 1fr); overflow-x: auto; }
+  .dashboard-grid { grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; overflow-y: auto; }
+  .centre-panel { grid-row: 1; height: 280px; }
+  .left-panel, .right-panel { height: 320px; }
+  .playback { height: 70px; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: auto auto; }
+  .timeline { grid-area: 2 / 1 / 3 / -1; margin: 0; }
+}
 """
 
 BOOT = """

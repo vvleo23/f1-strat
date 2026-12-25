@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { DataTable, Empty } from "./Analysis";
+import { DataTable, Empty, TeamName } from "./Analysis";
 import type { Meeting, Season, Session } from "./data";
 import { dash, day, local, request, sessionName, time } from "./data";
 import { scoreF15, type F15ScoringRows } from "./f15";
@@ -137,6 +137,8 @@ export function F15({ season }: { season: Season }) {
   const [drivers, setDrivers] = useState<string[]>([]);
   const [view, setView] = useState("Drivers");
   const [session, setSession] = useState("");
+  const [query, setQuery] = useState("");
+  const filter = useRef<HTMLDialogElement>(null);
   const params = new URLSearchParams();
   if (teams !== undefined) params.set("custom", "1");
   teams?.forEach(team => params.append("team", team));
@@ -157,15 +159,36 @@ export function F15({ season }: { season: Season }) {
     <div className="view-toolbar">
       <div className="segments">{["Drivers", "Constructors", "Session"].map(mode =>
         <button key={mode} aria-pressed={mode === view} onClick={() => setView(mode)}>{mode}</button>)}</div>
-      <label>Toggle team exclusion<select value="" onChange={event => setTeams(toggle(selectedTeams, event.target.value))}>
-        <option value="">Select team</option>{data.teams.map(team => <option key={team}>{team}</option>)}
-      </select></label>
-      <label>Toggle driver exclusion<select value="" onChange={event => { setTeams(selectedTeams); setDrivers(toggle(drivers, event.target.value)); }}>
-        <option value="">Select driver</option>{data.drivers.map(driver => <option key={driver.driver_number} value={driver.driver_number}>{driver.full_name}</option>)}
-      </select></label>
-      <button onClick={() => { setTeams(undefined); setDrivers([]); }}>Reset exclusions</button>
+      <button className="selection-control" onClick={() => filter.current?.showModal()}>Edit eligible teams and drivers</button>
     </div>
-    <span className="toolbar-note">{covered.length}/{data.sessions.length} sessions · Excluded · {[...selectedTeams, ...drivers.map(id => byName.get(Number(id)))].join(", ") || "None"}
+    <dialog ref={filter} className="f15-filter" aria-labelledby="f15-filter-title">
+      <div className="f15-filter-header"><h2 id="f15-filter-title">F1.5 eligibility</h2>
+        <input className="table-search" aria-label="Find team or driver" placeholder="Find team or driver" type="search"
+          value={query} onChange={event => setQuery(event.target.value)} />
+      </div>
+      <div className="f15-filter-list">
+        <fieldset><legend>Teams</legend>{data.teams.filter(team => team.toLowerCase().includes(query.trim().toLowerCase())).map(team => {
+          const included = !selectedTeams.includes(team);
+          return <label className="f15-option" key={team}>
+            <input type="checkbox" checked={included} onChange={() => setTeams(toggle(selectedTeams, team))} />
+            <TeamName data={season} name={team} /><small aria-hidden="true">{included ? "Included" : "Excluded"}</small>
+          </label>;
+        })}</fieldset>
+        <fieldset><legend>Drivers</legend>{data.drivers.filter(driver =>
+          `${driver.full_name} ${driver.driver_number}`.toLowerCase().includes(query.trim().toLowerCase())).map(driver => {
+          const id = String(driver.driver_number);
+          const included = !drivers.includes(id);
+          return <label className="f15-option" key={id}>
+            <input type="checkbox" checked={included} onChange={() => { setTeams(selectedTeams); setDrivers(toggle(drivers, id)); }} />
+            <span>{driver.full_name}</span><small aria-hidden="true">{included ? "Included" : "Excluded"}</small>
+          </label>;
+        })}</fieldset>
+      </div>
+      <span className="toolbar-note">A team exclusion applies to results scored for that team.</span>
+      <div className="f15-filter-actions"><button onClick={() => { setTeams(undefined); setDrivers([]); }}>Reset exclusions</button>
+        <button className="primary" onClick={() => filter.current?.close()}>Done</button></div>
+    </dialog>
+    <span className="toolbar-note">{covered.length}/{data.sessions.length} sessions · {selectedTeams.length} teams excluded · {drivers.length} drivers excluded
       {error && " · " + error}</span>
     {view === "Session" && <div className="view-toolbar"><label>Session<select value={chosen ?? ""} onChange={event => setSession(event.target.value)}>
       {data.sessions.map(item => <option key={item.session_id} value={item.session_id}>
@@ -174,10 +197,11 @@ export function F15({ season }: { season: Season }) {
     </select></label></div>}
     <DataTable key={view + (chosen ?? "")} empty="No eligible local results are available under these exclusions." rows={rows.map(row => ({
       key: String(row.driver_number ?? row.team_name), cells: makeCells(view === "Session" ? {
-        Driver: row.full_name, Team: row.team_name, Official: row.position, "F1.5 position": row.f1_5_position,
+        Driver: row.full_name, Team: row.team_name && <TeamName data={season} name={String(row.team_name)} />, Official: row.position, "F1.5 position": row.f1_5_position,
         Status: row.result_status, Points: row.f1_5_points,
       } : {
-        Rank: row.rank, [view === "Drivers" ? "Driver" : "Constructor"]: view === "Drivers" ? byName.get(Number(row.driver_number)) ?? row.driver_number : row.team_name,
+        Rank: row.rank, [view === "Drivers" ? "Driver" : "Constructor"]: view === "Drivers" ? byName.get(Number(row.driver_number)) ?? row.driver_number
+          : row.team_name && <TeamName data={season} name={String(row.team_name)} />,
         Points: row.f1_5_points,
       }),
     }))} />

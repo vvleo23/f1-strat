@@ -21,19 +21,30 @@ export function Schedule({ data, meeting, current, session, utc, onMeeting, onSe
     if (list && card) list.scrollLeft = card.offsetLeft - (list.clientWidth - card.clientWidth) / 2;
   }, [meeting.id]);
   const step = (direction: 1 | -1) => rail.current?.scrollBy({ left: direction * rail.current.clientWidth * .66, behavior: "smooth" });
+  const roundIndex = data.meetings.findIndex(row => row.id === meeting.id);
   const cancelled = meeting.status === "cancelled";
   const selectedIsCurrent = meeting.id === current.id && !!current.end && Date.parse(current.end) >= Date.now();
   const statusLabel = cancelled ? "Cancelled" : selectedIsCurrent ? Date.parse(meeting.start ?? "") > Date.now() ? "Next round" : "Current round" : meeting.status;
-  const markerCount = data.meetings.filter(row => row.lat !== null && row.lon !== null && row.status !== "cancelled").length;
   return <section className="schedule" aria-label="Season schedule">
+    <div className="mobile-rounds">
+      <button className="icon-button" aria-label="Previous round" disabled={roundIndex <= 0}
+        onClick={() => onMeeting(data.meetings[roundIndex - 1])}><ChevronLeft size={17} /></button>
+      <select className="selection-control" aria-label="Weekend" value={meeting.key} onChange={event => {
+        const choice = data.meetings.find(row => row.key === Number(event.target.value));
+        if (choice) onMeeting(choice);
+      }}>{data.meetings.map(row => <option key={row.id} value={row.key}>
+        {row.round ? `R${String(row.round).padStart(2, "0")} · ` : ""}{row.name}
+      </option>)}</select>
+      <button className="icon-button" aria-label="Next round" disabled={roundIndex >= data.meetings.length - 1}
+        onClick={() => onMeeting(data.meetings[roundIndex + 1])}><ChevronRight size={17} /></button>
+    </div>
+    <div className="globe-stage">
+      <Globe meetings={data.meetings} selected={meeting} current={current} onSelect={onMeeting} />
+    </div>
     <div className={`schedule-main${local ? "" : " public-schedule"}`}>
       <div className="schedule-heading">
         <p className="eyebrow"><Globe2 size={14} /> {data.season} season</p>
         <h1>Race calendar</h1>
-      </div>
-      <div className="globe-stage">
-        <Globe meetings={data.meetings} selected={meeting} current={current} onSelect={onMeeting} />
-        <div className="globe-hint">Drag to rotate · {markerCount} mapped {markerCount === 1 ? "circuit" : "circuits"}</div>
       </div>
       <aside className="weekend panel" aria-label="Selected weekend">
         <div className="event-heading">

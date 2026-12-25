@@ -11,7 +11,7 @@ from f1_pipeline.dashboard.replay_radio_component import RADIO_JS
 HTML = """
 <div class="relive-shell">
   <header class="topbar">
-    <button class="home" type="button">F1-Strat</button>
+    <button class="home" type="button">f1<span>-</span>strat</button>
     <div class="event-heading">
       <strong class="event-name"></strong>
       <span class="event-detail"></span>
@@ -98,7 +98,8 @@ CSS = """
 button { font: inherit; }
 .relive-shell { height: 920px; overflow: hidden; border: 1px solid #2b313b; border-radius: 14px; background: #090b0f; color: #f4f7fb; position: relative; }
 .topbar { height: 156px; display: grid; grid-template-columns: 118px 270px minmax(0, 1fr); align-items: stretch; border-bottom: 1px solid #2b313b; background: #0e1117; }
-.home { margin: 16px; border: 0; background: transparent; color: #e10600; font-size: 24px; font-weight: 850; cursor: pointer; text-align: left; }
+.home { margin: 12px; padding: 0; border: 0; background: transparent; color: #f5f6f8; font-size: 21px; font-weight: 850; white-space: nowrap; cursor: pointer; text-align: left; }
+.home span { color: #f04e53; }
 .event-heading { display: flex; min-width: 0; flex-direction: column; justify-content: center; gap: 6px; padding: 12px 16px; border-left: 1px solid #242a33; }
 .event-name { overflow: hidden; font-size: 18px; text-overflow: ellipsis; white-space: nowrap; }
 .event-detail { color: #9aa4b2; font-size: 12px; }
@@ -222,6 +223,7 @@ export default function(component) {
   const frameTimes = frames.map(frame => Date.parse(frame.date))
   const startTime = frameTimes[0]
   const endTime = frameTimes[frameTimes.length - 1]
+  const frameInterval = Number(data.frame_seconds) > 0 ? Number(data.frame_seconds) * 1000 : (frameTimes[1] ?? startTime) - startTime
   const sessionEnd = Date.parse(data.session?.end || data.race_end)
   const events = Array.isArray(data.race_control) ? data.race_control.map(event => ({...event, time: Date.parse(event.event_time), visibleTime: Math.max(Date.parse(event.event_time), Number(event.available_at_ms))})).filter(event => Number.isFinite(event.time) && Number.isFinite(event.visibleTime)).sort((a, b) => a.visibleTime - b.visibleTime) : []
   const pits = Array.isArray(data.pits) ? data.pits.map(pit => ({...pit, entry: Date.parse(pit.entry_time), exit: Date.parse(pit.exit_time || pit.event_time), available: Date.parse(pit.available_at)})).filter(pit => Number.isFinite(pit.entry) && Number.isFinite(pit.exit) && pit.entry <= pit.exit).sort((a, b) => a.entry - b.entry) : []
@@ -357,38 +359,41 @@ export default function(component) {
     }).join('')
   }
 
-  function drawCars(index, fraction, time) {
-    const from = frames[index]
-    const to = frames[Math.min(index + 1, frames.length - 1)]
-    const fromCars = new Map(from.cars.map(car => [Number(car[0]), car]))
-    const toCars = new Map(to.cars.map(car => [Number(car[0]), car]))
+  function drawCars(index, from, to, fraction, time) {
+    const frame = frames[index]
+    const fromCars = from === index ? null : new Map(frames[from].cars.map(car => [Number(car[0]), car]))
+    const toCars = fromCars ? new Map(frames[to].cars.map(car => [Number(car[0]), car])) : null
     const selected = geometry()
     const pitDrivers = activePitDrivers(time)
     const fragments = []
     let focusProgress = null
-    for (const [driver, car] of fromCars) {
+    for (const car of frame.cars) {
+      const driver = Number(car[0])
       // Cars retired by the cross-source rule stay frozen and grey at the
       // place where their position collapse began; other inactive cars stay hidden.
       const retired = Boolean(car[13])
-      if (Boolean(car[12]) && !retired) continue
-      const next = toCars.get(driver) || car
-      const progress = retired ? Number(car[5]) : interpolateProgress(Number(car[5]), Number(next[5]), fraction)
+      if ((Boolean(car[12]) && !retired) || !finite(car[5])) continue
+      const before = fromCars?.get(driver)
+      const after = toCars?.get(driver)
+      const smooth = !retired && before && after && !before[12] && !after[12] && !before[13] && !after[13]
+        && finite(before[5]) && finite(after[5])
+      const progress = smooth ? interpolateProgress(Number(before[5]), Number(after[5]), fraction) : Number(car[5])
       const point = pointAtProgress(selected.points, progress)
       const focus = driver === Number(data.focus_driver)
       if (retired) {
         fragments.push(`<g transform="translate(${point[0]} ${point[1]})" opacity=".75"><circle r="${focus ? '.052' : '.039'}" fill="#5b6270" stroke="${focus ? '#8fd8ff' : '#050608'}" stroke-width="${focus ? '.018' : '.011'}"/><text y="-.055" text-anchor="middle" fill="#c9ced8" font-size=".052" font-weight="800" paint-order="stroke" stroke="#080a0e" stroke-width=".014">${escapeHtml(car[1])} OUT</text></g>`)
         continue
       }
-      if (focus) focusProgress = progress
+      if (focus) focusProgress = Number(car[5])
       const pitting = pitDrivers.has(driver)
       const colour = /^#?[0-9a-f]{6}$/i.test(String(car[2] || '')) ? `#${String(car[2]).replace('#', '')}` : '#808080'
       fragments.push(`<g transform="translate(${point[0]} ${point[1]})"><circle r="${focus ? '.052' : '.039'}" fill="${escapeHtml(colour)}" stroke="${pitting ? '#ffe182' : focus ? '#8fd8ff' : '#050608'}" stroke-width="${pitting || focus ? '.018' : '.011'}"/><text y="-.055" text-anchor="middle" fill="#f4f7fb" font-size=".052" font-weight="800" paint-order="stroke" stroke="#080a0e" stroke-width=".014">${escapeHtml(car[1])}</text></g>`)
     }
     query('.cars-layer').innerHTML = fragments.join('')
-    if (data.focus_driver != null) drawProjection(from, to, selected, focusProgress, fraction)
+    if (data.focus_driver != null) drawProjection(frame, selected, focusProgress)
   }
 
-  function drawProjection(frame, nextFrame, selected, focusProgress, fraction) {
+  function drawProjection(frame, selected, focusProgress) {
     const copy = query('.projection-copy')
     const layer = query('.projection-layer')
     const link = query('.pit-link')
@@ -401,8 +406,7 @@ export default function(component) {
     }
     const projection = frame.projection
     if (!finite(focusProgress) || !finite(frame.reference_lap_time)) return
-    const projectedProgress = nextFrame.projection ? interpolateProgress(Number(projection.progress), Number(nextFrame.projection.progress), fraction) : Number(projection.progress)
-    const projected = pointAtProgress(selected.points, projectedProgress)
+    const projected = pointAtProgress(selected.points, Number(projection.progress))
     const progressLoss = Number(projection.loss) / Number(frame.reference_lap_time)
     const arc = []
     for (let index = 0; index <= 28; index += 1) arc.push(pointAtProgress(selected.points, Number(focusProgress) - progressLoss * index / 28))
@@ -638,10 +642,13 @@ export default function(component) {
   function renderAt(time, forcePanels = false) {
     currentTime = Math.max(startTime, Math.min(endTime, time))
     const index = frameIndexAt(currentTime)
-    const nextIndex = Math.min(index + 1, frames.length - 1)
-    const span = Math.max(1, frameTimes[nextIndex] - frameTimes[index])
-    const fraction = data.timed_facts || nextIndex === index ? 0 : Math.max(0, Math.min(1, (currentTime - frameTimes[index]) / span))
-    drawCars(index, fraction, currentTime)
+    const motionTime = reducedMotion || currentTime === endTime ? currentTime : Math.max(startTime, currentTime - frameInterval)
+    const from = frameIndexAt(motionTime)
+    const to = Math.min(from + 1, index)
+    const span = frameTimes[to] - frameTimes[from]
+    const smooth = span > 0 && span <= frameInterval
+    const fraction = smooth ? (motionTime - frameTimes[from]) / span : 0
+    drawCars(index, smooth ? from : index, to, fraction, currentTime)
     const second = Math.floor(currentTime / 1000)
     if (forcePanels || index !== panelFrameIndex || second !== lastPanelSecond) {
       renderSummary(frames[index], currentTime)

@@ -2,6 +2,17 @@
 
 A Python data pipeline for Formula 1 race-weekend data, with a dashboard for loading, inspecting, and replaying sessions.
 
+[Open the dashboard](https://vvleo23.github.io/f1-strat/) · [Watch the dashboard demo](docs/media/dashboard-demo.mp4)
+
+[![Race calendar and weekend results](docs/media/race-calendar.png)](docs/media/dashboard-demo.mp4)
+
+<details>
+<summary>Re-Live preview</summary>
+
+![Sepang Re-Live with track positions and live timing](docs/media/re-live.png)
+
+</details>
+
 ## Project structure
 
 - [Source adapters and weekend ingestion](src/f1_pipeline/sources/) load OpenF1 session data, resolve circuit coordinates through Wikidata, and capture Open-Meteo forecasts. FastF1 supports a separate cross-check.
@@ -12,13 +23,41 @@ A Python data pipeline for Formula 1 race-weekend data, with a dashboard for loa
 
 The React dashboard uses manifest-backed views in two builds. The public dashboard provides the calendar, session results, standings, driver and teammate comparisons, pit stops, F1.5, weekend weather, recorded timing, Re-Live, team radio when approved, qualifying predictions, and pipeline activity. The weekend page shows session start times, the selected session's classification, and the qualifying prediction. Race strategy and interactive job controls are part of the local application.
 
-The schedule uses a rotatable globe with country boundaries, a horizontal round selector, and a session panel. Use the wheel, pinch gesture, or zoom buttons to change scale. Session times default to the device time zone. The header switches calendar and analysis times to UTC. Circuit markers use verified Wikidata coordinates. The bundled Natural Earth base map is included via [world-atlas](https://github.com/topojson/world-atlas). Model-grid elevation describes the [Open-Meteo](https://open-meteo.com/) forecast cell. The 2026 Bahrain Grand Prix uses Malaysia as the host country for the Sepang coordinates and forecast. [Formula 1 host announcement](https://corp.formula1.com/formula-1-and-fia-confirm-that-malaysia-will-join-the-2026-calendar-as-host-venue-for-the-bahrain-grand-prix/)
+The schedule uses a rotatable globe behind the round selector and weekend panels. Use the wheel, pinch gesture, or zoom buttons to change scale. On the public dashboard, results and the qualifying prediction sit to the left of the globe and the weekend schedule sits to the right on wide screens. Session times default to the device time zone. The header switches calendar and analysis times to UTC. Circuit markers use verified Wikidata coordinates. The calendar refresh fills missing reviewed coordinates even when session results are already available. The bundled Natural Earth base map is included via [world-atlas](https://github.com/topojson/world-atlas).
 
-Driver and constructor standings each show possible final positions when the scoring calendar and a verified standings snapshot are available.
+Open Results from the sidebar to see the latest session with results in the selected season. Open Results from a weekend card to see its selected session. The classification is scrollable and keeps the column headers visible.
+
+On phones, **Menu** opens the labeled navigation and the calendar provides a compact weekend selector. The standings progression opens at the latest rounds and keeps the rank scale visible when scrolling. Analysis tables scroll vertically and horizontally with fixed headers. Use **Edit eligible teams and drivers** to change the F1.5 selection. A checked entry is included in the scoring pool, subject to team exclusions for each session.
+
+<details>
+<summary>Team mark sources</summary>
+
+Team marks identify the constructors in results and filters. Wikimedia Commons records each file's rights information. Haas uses the emblem from the source logo. Teams without a bundled mark use their initials.
+
+| Team | Source | File-page rights information |
+| --- | --- | --- |
+| Alpine | [Alpine F1 Team press-kit mark](https://commons.wikimedia.org/wiki/File:Alpine_F1_Team_Logo.svg) | PD-textlogo |
+| Aston Martin | [Aston Martin mark](https://commons.wikimedia.org/wiki/File:Astonmartinlogo.png) | CC0 |
+| Audi | [Audi rings](https://commons.wikimedia.org/wiki/File:Audi-Logo_2016.svg) | PD-textlogo |
+| Cadillac | [Cadillac crest](https://commons.wikimedia.org/wiki/File:Cadillac_Logo_2021.svg) | PD-textlogo |
+| Haas | [Haas F1 Team emblem](https://commons.wikimedia.org/wiki/File:Haas_F1_Team_Logo.svg) | PD-textlogo |
+| McLaren | [McLaren Speedmark](https://commons.wikimedia.org/wiki/File:McLaren_Speedmark_(white).svg) | PD-textlogo |
+| Mercedes | [Mercedes-Benz star](https://commons.wikimedia.org/wiki/File:Mercedes-Benz_Star_(1969-1986,_2025-).svg) | PD-textlogo |
+| Williams | [Williams 2026 mark](https://commons.wikimedia.org/wiki/File:Williams_F1_logo_2026.png) | CC0 |
+
+</details>
+
+Model-grid elevation describes the [Open-Meteo](https://open-meteo.com/) forecast cell. The 2026 Bahrain Grand Prix uses Malaysia as the host country for the Sepang coordinates and forecast. [Formula 1 host announcement](https://corp.formula1.com/formula-1-and-fia-confirm-that-malaysia-will-join-the-2026-calendar-as-host-venue-for-the-bahrain-grand-prix/)
+
+Driver and constructor standings show possible final positions when the scoring calendar and a verified standings snapshot are available. The standings highlight a confirmed or mathematically secured world title in gold, and driver standings include car numbers. Hover over or tap a constructor's points bar to see how its drivers contributed across Grands Prix and Sprints. Points are attributed to the driver's team in each session. The breakdown shows the share of recorded driver points and displays the official championship total separately when it differs.
 
 Recorded replay aligns OpenF1 location, position, lap-start, and gap samples backward against the playback clock. The archive uses source event timestamps for recorded timing. Supplemental observations require both event and availability timestamps at or before the playback time. The track is drawn from already revealed location samples. For programmatic playback, the local replay endpoint accepts an optional UTC `decision_time` to trim the response server-side.
 
-The local Replay page defaults to the existing Re-Live renderer with Circle of Doom, stored track geometry, position and tyre history, race control, observed weather, and the now, +10, +30 and +60 minute forecasts. Re-Live uses historical reconstruction for the track display. The Recorded timing tab provides the backward-aligned recording. Select a focus driver to load their saved race strategy or submit a calculation. Team radio has playback controls in Re-Live and a separate post-session archive with locally available audio and transcripts.
+The Replay page opens the latest available replay in the selected season. Select a weekend by Grand Prix or circuit and then a session from that weekend. Calendar links open their selected session directly. Pages lists published replays and radio recordings. The local application also lets you select completed sessions and download their replay data.
+
+The OpenF1 endpoint returned 1,416 team radio entries for 2026 when checked on 25 December 2026, including 40 for the Sepang race. The public season export had no sessions marked as radio-enabled at that check. [OpenF1 Team radio](https://openf1.org/docs/#team-radio) · [2026 Pages export](https://vvleo23.github.io/f1-strat/data/season/2026.json)
+
+Re-Live uses Circle of Doom, stored track geometry, position and tyre history, race control, observed weather, and the now, +10, +30 and +60 minute forecasts. The track animation interpolates between positions already released at the playback time, so moving markers can trail the replay clock by one keyframe interval. The Recorded timing tab provides the backward-aligned recording. Select a focus driver locally to load their saved race strategy or submit a calculation. Team radio has playback controls in Re-Live and a separate post-session archive with available audio and transcripts. The Pages build refreshes the Re-Live player for existing archives using their saved data.
 
 ### GitHub Pages
 

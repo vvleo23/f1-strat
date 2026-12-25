@@ -63,6 +63,8 @@ export type Standing = {
   session_id: string;
 };
 export type FinalRange = {
+  session_id?: string;
+  points_current?: number;
   position_current: number;
   best_position: number;
   worst_position: number;
@@ -73,7 +75,7 @@ export type Season = {
   asOf: string;
   demo: boolean;
   showcase?: { race: number; qualifying: number };
-  archive?: { scoringAvailable: number; scoringTotal: number; live?: boolean };
+  archive?: { scoringAvailable: number; scoringTotal: number; live?: boolean; errors?: string[] };
   meetings: Meeting[];
   drivers: Record<number, Driver>;
   teams: Record<string, string>;
@@ -136,6 +138,45 @@ export function currentSession(meeting: Meeting) {
     ?? active.find(session => session.name.toLowerCase() === "race")
     ?? active.at(-1)
     ?? meeting.sessions[0];
+}
+
+export function latestResult(meetings: Meeting[]) {
+  let latest: { meeting: Meeting; session: Session } | undefined;
+  let latestStart = -Infinity;
+  for (const meeting of meetings) {
+    if (meeting.status === "cancelled" || meeting.status === "postponed") continue;
+    for (const session of meeting.sessions) {
+      if (!session.results.length || session.status === "cancelled" || session.status === "postponed") continue;
+      const start = Date.parse(session.start ?? session.end ?? meeting.start ?? "");
+      if (!latest || start >= latestStart) {
+        latest = { meeting, session };
+        latestStart = Number.isFinite(start) ? start : -Infinity;
+      }
+    }
+  }
+  return latest;
+}
+
+export function replaySelection(meetings: Meeting[], meetingKey?: number, sessionKey?: number, allowDownload = local) {
+  const linkedMeeting = meetings.find(meeting => meetingKey === undefined
+    ? meeting.sessions.some(session => session.key === sessionKey) : meeting.key === meetingKey);
+  const available = (session: Session) => session.status !== "cancelled" && session.status !== "postponed"
+    && (session.replay || session.radio || (allowDownload && session.canLoad));
+  const start = (value: string | null) => Date.parse(value ?? "") || -Infinity;
+  const weekends = [...meetings].sort((a, b) => start(b.start) - start(a.start)).map(meeting => ({
+    meeting,
+    sessions: meeting.sessions.filter(session => (meeting === linkedMeeting && session.key === sessionKey)
+      || (meeting.status !== "cancelled" && meeting.status !== "postponed" && available(session)))
+      .sort((a, b) => start(a.start) - start(b.start)),
+  })).filter(weekend => weekend.sessions.length || weekend.meeting === linkedMeeting);
+  const choices = weekends.flatMap(weekend => weekend.sessions.map(session => ({ weekend, session })))
+    .sort((a, b) => start(b.session.end ?? b.session.start) - start(a.session.end ?? a.session.start));
+  const eligible = choices.filter(choice => !linkedMeeting || choice.weekend.meeting === linkedMeeting);
+  const selected = eligible.find(choice => choice.session.key === sessionKey)
+    ?? eligible.find(choice => choice.session.replay)
+    ?? eligible.find(choice => choice.session.radio)
+    ?? eligible[0];
+  return { weekends, weekend: selected?.weekend ?? weekends.find(row => row.meeting === linkedMeeting), session: selected?.session };
 }
 
 export function day(value: string | null, utc = false) {

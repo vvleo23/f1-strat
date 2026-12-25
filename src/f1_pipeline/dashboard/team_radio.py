@@ -26,6 +26,20 @@ def radio_release_time(record: dict) -> pd.Timestamp | None:
     return max(observed, event) if observed is not None and event is not None else None
 
 
+def has_radio_audio(session_key: int, cutoff: pd.Timestamp) -> bool:
+    for path in radio_manifests(CURATED_DATA_DIR, session_key):
+        record = read_radio_manifest(path)
+        released = radio_release_time(record)
+        if (
+            record.get("session_key") == session_key
+            and isinstance(record.get("clip_id"), str) and isinstance(record.get("driver_number"), int)
+            and released is not None and released <= cutoff
+            and radio_audio_path(path, record) is not None
+        ):
+            return True
+    return False
+
+
 def _transcript(path: Path, clip: dict, cut: pd.Timestamp, *, archive: bool) -> dict:
     candidates = []
     for candidate in path.parent.glob(f"{path.stem}.*.transcript.json"):

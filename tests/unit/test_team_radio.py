@@ -1,9 +1,13 @@
+import json
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import pandas as pd
 
-from f1_pipeline.dashboard.team_radio import radio_release_time
+from f1_pipeline.dashboard.team_radio import has_radio_audio, radio_release_time
+from f1_pipeline.persistence import sha256
 from f1_pipeline.session_facts import normalize_session_fact
 
 
@@ -40,3 +44,23 @@ class TeamRadioTest(unittest.TestCase):
         )
         self.assertIsNone(radio_release_time({**clip, "status": "unavailable"}))
         self.assertIsNone(radio_release_time({**clip, "availability_basis": "simulated_event_time"}))
+
+    def test_radio_badge_requires_released_audio_for_the_selected_session(self) -> None:
+        with TemporaryDirectory() as work, patch("f1_pipeline.dashboard.team_radio.CURATED_DATA_DIR", Path(work)):
+            directory = Path(work) / "team_radio/session_1"
+            directory.mkdir(parents=True)
+            audio = directory / "recording.mp3"
+            audio.write_bytes(b"recorded audio")
+            digest = sha256(audio)
+            verified_file = audio.rename(directory / f"recording.clip.{digest}.mp3")
+            (directory / "recording.clip.json").write_text(json.dumps({
+                "status": "available", "session_key": 1, "driver_number": 87, "clip_id": "recording",
+                "event_time": "2026-07-26T14:00:00Z", "available_at": "2026-07-26T16:00:00Z",
+                "availability_basis": "observed_audio_retrieval", "audio_sha256": digest,
+            }), encoding="utf-8")
+            cutoff = pd.Timestamp("2026-07-26T16:00:00Z")
+            self.assertTrue(has_radio_audio(1, cutoff))
+            self.assertFalse(has_radio_audio(2, cutoff))
+            self.assertFalse(has_radio_audio(1, pd.Timestamp("2026-07-26T15:00:00Z")))
+            verified_file.write_bytes(b"partial write")
+            self.assertFalse(has_radio_audio(1, cutoff))

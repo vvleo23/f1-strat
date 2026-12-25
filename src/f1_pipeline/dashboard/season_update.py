@@ -26,10 +26,33 @@ from f1_pipeline.settings import PROJECT_ROOT
 from f1_pipeline.sources.openf1 import OpenF1Client, OpenF1Error
 from f1_pipeline.sources.openf1_weekend import OpenF1WeekendError, ingest_weekend, normalize_session_type
 from f1_pipeline.sources.weekend_weather_pipeline import _load_master_outputs, run_weekend_weather_pipeline
+from f1_pipeline.sources.wikidata import load_reviewed_circuits
 
 
 def _sessions(data: dict) -> dict:
     return {row["id"]: row for meeting in data.get("meetings", []) for row in meeting["sessions"]}
+
+
+def missing_circuit_references(calendar: dict, previous: dict, reviewed: Collection[int]) -> list[tuple[dict, dict]]:
+    pending = {f"openf1:circuit:{key}" for key in reviewed}
+    for snapshot in (calendar, previous):
+        pending.difference_update(
+            meeting["circuitId"] for meeting in snapshot.get("meetings", [])
+            if meeting["lat"] is not None and meeting["lon"] is not None and not meeting.get("locationConflict")
+        )
+    targets = []
+    for meeting in calendar["meetings"]:
+        circuit = meeting["circuitId"]
+        if circuit not in pending or meeting["status"] in {"cancelled", "postponed"} or meeting.get("locationConflict"):
+            continue
+        race = next((
+            row for row in meeting["sessions"]
+            if row["name"].casefold() == "race" and row["status"] not in {"cancelled", "postponed"}
+        ), None)
+        if race:
+            targets.append((meeting, race))
+            pending.remove(circuit)
+    return targets
 
 
 def has_prediction(output: Path, session: dict) -> bool:
@@ -314,6 +337,15 @@ def update_season(
         for _, row, _ in upcoming
     )
     if not imminent:
+        if refresh_calendar:
+            reviewed, _ = load_reviewed_circuits()
+            for meeting, race in missing_circuit_references(calendar, previous, reviewed.keys()):
+                def resolve_reference() -> bool:
+                    manifest, _ = run(meeting, "forecast", race["key"], with_forecast=False)
+                    return manifest["jobs"].get("wikidata", {}).get("status") in {"available", "stale"}
+
+                identity = f"Circuit reference:{race['key']}"
+                attempt("Circuit reference", identity, race, meeting, resolve_reference)
         backfill(season, select_core, client=client, outputs=outputs)
     replay_due = [
         (meeting, row) for meeting, row in reversed(completed)

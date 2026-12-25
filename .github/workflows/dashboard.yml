@@ -275,6 +275,7 @@ jobs:
           SEASON: ${{ inputs.season }}
         run: |
           test -f web/pages-dist/data/index.json
+          python -c 'from pathlib import Path; from f1_pipeline.dashboard.season_media import refresh_replay_documents; refresh_replay_documents(Path("web/pages-dist/data"))'
           bytes="$(du -sb web/pages-dist | cut -f1)"
           echo "Static dashboard size: $bytes bytes" >> "$GITHUB_STEP_SUMMARY"
           test "$bytes" -lt 1000000000

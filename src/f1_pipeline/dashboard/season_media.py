@@ -207,3 +207,12 @@ def publish_replay(output: Path, season: int, meeting: dict, session: dict, *, r
         write_bytes(output / f"{mode}/{key}.json.gz", gzip.compress(content, mtime=0))
     write_bytes(output / f"re-live/{key}.html", replay_document(static_session=key, compressed=True).encode())
     return True
+
+
+def refresh_replay_documents(output: Path) -> None:
+    for path in (output / "re-live").glob("*.html"):
+        if not path.stem.isascii() or not path.stem.isdecimal():
+            continue
+        compressed = path.with_suffix(".json.gz").is_file()
+        if compressed or path.with_suffix(".json").is_file():
+            write_bytes(path, replay_document(static_session=int(path.stem), compressed=compressed).encode())

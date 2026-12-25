@@ -115,6 +115,49 @@
       "expected_label": "Circuit de Barcelona-Catalunya",
       "expected_country": "Spain",
       "review_status": "reviewed"
+    },
+    {
+      "source_system": "openf1",
+      "source_circuit_key": 9,
+      "wikidata_entity_id": "Q59626",
+      "expected_label": "Circuit of the Americas",
+      "expected_country": "USA",
+      "host_country": "United States",
+      "review_status": "reviewed"
+    },
+    {
+      "source_system": "openf1",
+      "source_circuit_key": 65,
+      "wikidata_entity_id": "Q173099",
+      "expected_label": "Autódromo Hermanos Rodríguez",
+      "expected_country": "Mexico",
+      "review_status": "reviewed"
+    },
+    {
+      "source_system": "openf1",
+      "source_circuit_key": 152,
+      "wikidata_entity_id": "Q113112116",
+      "expected_label": "Las Vegas Strip Circuit",
+      "expected_country": "USA",
+      "host_country": "United States",
+      "review_status": "reviewed"
+    },
+    {
+      "source_system": "openf1",
+      "source_circuit_key": 150,
+      "wikidata_entity_id": "Q547535",
+      "expected_label": "Losail International Circuit",
+      "expected_country": "Qatar",
+      "review_status": "reviewed"
+    },
+    {
+      "source_system": "openf1",
+      "source_circuit_key": 70,
+      "wikidata_entity_id": "Q172869",
+      "expected_label": "Yas Marina Circuit",
+      "expected_country": "race track",
+      "host_country": "United Arab Emirates",
+      "review_status": "reviewed"
     }
   ]
 }

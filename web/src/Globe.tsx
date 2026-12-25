@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { geoGraticule10, geoOrthographic, geoPath } from "d3-geo";
+import { geoDistance, geoGraticule10, geoOrthographic, geoPath } from "d3-geo";
 import { Minus, Plus } from "lucide-react";
 import { feature, mesh } from "topojson-client";
 import type { GeometryCollection, Topology } from "topojson-specification";
@@ -12,7 +12,9 @@ const borders = mesh(map, map.objects.countries, (left, right) => left !== right
 const graticule = geoGraticule10();
 const maxZoom = 4;
 const coordinates = (meeting: Meeting): [number, number] | null =>
-  meeting.lon === null || meeting.lat === null ? null : [meeting.lon, meeting.lat];
+  meeting.lon !== null && meeting.lat !== null
+    && Math.abs(meeting.lon) <= 180 && Math.abs(meeting.lat) <= 90
+    ? [meeting.lon, meeting.lat] : null;
 
 export function Globe({ meetings, selected, current, onSelect }: {
   meetings: Meeting[];
@@ -20,8 +22,12 @@ export function Globe({ meetings, selected, current, onSelect }: {
   current: Meeting;
   onSelect: (meeting: Meeting) => void;
 }) {
-  const [rotation, setRotation] = useState<[number, number]>([-10, -20]);
+  const [rotation, setRotation] = useState<[number, number]>(() => {
+    const place = coordinates(selected);
+    return place ? [-place[0], -place[1]] : [-10, -20];
+  });
   const [zoom, setZoom] = useState(1);
+  const [size, setSize] = useState({ width: 800, height: 640 });
   const svg = useRef<SVGSVGElement>(null);
   const gesture = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const touches = useRef(new Map<number, [number, number]>());
@@ -29,27 +35,40 @@ export function Globe({ meetings, selected, current, onSelect }: {
   const changeZoom = (factor: number) => setZoom(value => Math.max(1, Math.min(maxZoom, value * factor)));
   useEffect(() => {
     const element = svg.current!;
+    const resize = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      if (width > 0 && height > 0) setSize({ width, height });
+    });
+    resize.observe(element);
     const wheel = (event: WheelEvent) => {
       if (event.ctrlKey || !event.deltaY) return;
       event.preventDefault();
       changeZoom(event.deltaY < 0 ? 1.15 : 1 / 1.15);
     };
     element.addEventListener("wheel", wheel, { passive: false });
-    return () => element.removeEventListener("wheel", wheel);
+    return () => {
+      resize.disconnect();
+      element.removeEventListener("wheel", wheel);
+    };
   }, []);
   useEffect(() => {
     const place = coordinates(selected);
     if (place) setRotation([-place[0], -place[1]]);
   }, [selected.id, selected.lon, selected.lat]);
-  const projection = geoOrthographic().scale(222 * zoom).translate([250, 250]).rotate(rotation)
-    .clipExtent([[0, 0], [500, 500]]);
+  const { width, height } = size;
+  const compact = width <= 740;
+  const cx = width / 2;
+  const cy = compact ? Math.min(height * .46, 112 + Math.min(width * .36, 166)) : height * .47;
+  const radius = Math.min(width * .44, height * .41, compact ? 158 : Infinity) * zoom;
+  const center: [number, number] = [-rotation[0], -rotation[1]];
+  const projection = geoOrthographic().scale(radius).translate([cx, cy]).rotate(rotation);
   const path = geoPath(projection);
-  const move = (x: number, y: number) => setRotation(([lon, lat]) => [lon + x, Math.max(-85, Math.min(85, lat + y))]);
-  const markers = meetings.filter(meeting => meeting.status !== "cancelled").sort((left, right) =>
+  const move = (x: number, y: number) => setRotation(([lon, lat]) => [(lon + x) % 360, Math.max(-85, Math.min(85, lat + y))]);
+  const markers = meetings.filter(meeting => !["cancelled", "postponed"].includes(meeting.status)).sort((left, right) =>
     Number(left.id === selected.id) - Number(right.id === selected.id));
   const endGesture = (pointer: number) => { touches.current.delete(pointer); gesture.current = null; };
   return <>
-  <svg ref={svg} className="globe" viewBox="0 0 500 500" role="group" aria-label="Interactive race globe"
+  <svg ref={svg} className="globe" viewBox={`0 0 ${width} ${height}`} role="group" aria-label="Interactive race globe"
     tabIndex={0} onKeyDown={event => {
       const step = { ArrowLeft: [-12, 0], ArrowRight: [12, 0], ArrowUp: [0, -12], ArrowDown: [0, 12] }[event.key];
       if (step) { event.preventDefault(); move(step[0], step[1]); }
@@ -98,17 +117,17 @@ export function Globe({ meetings, selected, current, onSelect }: {
         <stop offset="1" stopColor="#060b10" stopOpacity=".62" />
       </radialGradient>
     </defs>
-    <circle className="globe-rim" cx="250" cy="250" r={224 * zoom} fill="url(#ocean)" />
+    <circle className="globe-rim" cx={cx} cy={cy} r={radius} fill="url(#ocean)" />
     <path d={path(land) ?? ""} fill="#50636a" stroke="#688088" strokeWidth=".55" />
     <path d={path(borders) ?? ""} fill="none" stroke="#b3c5ca" strokeOpacity=".8" strokeWidth=".8" />
     <path d={path(graticule) ?? ""} fill="none" stroke="#adbfcc" strokeOpacity=".17" strokeWidth=".55" />
-    <circle cx="250" cy="250" r={221.8 * zoom} fill="url(#shade)" pointerEvents="none" />
+    <circle cx={cx} cy={cy} r={radius} fill="url(#shade)" pointerEvents="none" />
+    {zoom > 1 && <circle className="globe-focus-ring" cx={cx} cy={cy} r={23} />}
     {markers.map(meeting => {
       const place = coordinates(meeting);
-      if (!place) return null;
-      const point = path({ type: "Point", coordinates: place });
-      if (!point) return null;
+      if (!place || geoDistance(center, place) >= Math.PI / 2) return null;
       const [x, y] = projection(place)!;
+      if (x < 0 || y < 0 || x > width || y > height) return null;
       const chosen = meeting.id === selected.id;
       return <g key={meeting.id} className={`marker ${chosen ? "chosen" : ""} ${meeting.id === current.id ? "current" : ""}`}
         transform={`translate(${x},${y})`} role="button" aria-label={meeting.name} aria-pressed={chosen} tabIndex={0}

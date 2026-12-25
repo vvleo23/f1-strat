@@ -18,6 +18,7 @@ from f1_pipeline.dashboard.read_models import (
     load_weekend_weather_metadata, source_meeting_key, source_session_key,
 )
 from f1_pipeline.dashboard.replay_service import REPLAY_REQUIRED_ENDPOINTS
+from f1_pipeline.dashboard.team_radio import has_radio_audio
 from f1_pipeline.sources.wikidata import load_reviewed_circuits, meeting_host, reviewed_host_matches
 
 SCHEMA_VERSION = 1
@@ -78,7 +79,7 @@ def standings(
         points = remaining_points(championship, int(races.sum()), int((~races).sum()))
         result[ranges_key] = records(
             position_ranges(snapshot, points),
-            (entry, "position_current", "best_position", "worst_position"),
+            (entry, "session_id", "points_current", "position_current", "best_position", "worst_position"),
         )
         result[missing_key] = later.loc[later["scheduled_end_utc"].le(now), "session_id"].tolist()
     return result
@@ -194,6 +195,7 @@ def weekend_payload(
             "dataStatus": state.status if state.loaded else "unavailable",
             "canLoad": not cancelled and session.status != "postponed" and bool(end <= now),
             "replay": replay_ready if manifest_dir is None else replay_ready and key == public_replay,
+            **({"radio": has_radio_audio(key, now)} if manifest_dir is None else {}),
             "condition": conditions, "airTemperature": temperature,
             "roster": rosters, "results": records(result, RESULT_COLUMNS),
             "pits": records(pits, ("driver_number", "lap_number", "stop_duration_seconds")),

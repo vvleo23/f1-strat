@@ -8,7 +8,8 @@ import pandas as pd
 from f1_pipeline.dashboard.read_models import DashboardDataError
 from f1_pipeline.dashboard.season_archive import validate_archive
 from f1_pipeline.dashboard.season_update import (
-    merge_snapshot, next_pipeline_wake, pending_sessions, pre_qualifying_training, restore_archive_seed, update_index,
+    merge_snapshot, missing_circuit_references, next_pipeline_wake, pending_sessions,
+    pre_qualifying_training, restore_archive_seed, update_index,
 )
 from f1_pipeline.dashboard.season_media import read_json
 from f1_pipeline.persistence import atomic_json
@@ -66,6 +67,21 @@ class SeasonArchiveTests(unittest.TestCase):
         }], purpose="replay")
         self.assertIn("location", practice["required_endpoints"])
         self.assertIn("position", practice["optional_endpoints"])
+
+    def test_calendar_refresh_selects_missing_reviewed_circuits_without_reloading_known_locations(self):
+        def weekend(circuit: int, session: int, status: str = "completed", conflict: bool = False) -> dict:
+            return {"circuitId": f"openf1:circuit:{circuit}", "lat": None, "lon": None,
+                    "status": status, "locationConflict": conflict, "sessions": [
+                        {"key": session, "name": "Race", "status": status},
+                    ]}
+
+        meetings = [weekend(9, 10), weekend(65, 20), weekend(152, 30, "cancelled"),
+                    weekend(150, 40, conflict=True), weekend(999, 50), weekend(9, 60)]
+        previous = {"meetings": [{**weekend(65, 20), "lat": 19.4, "lon": -99.1}]}
+        mapping, _ = load_reviewed_circuits()
+        self.assertTrue({9, 65, 70, 150, 152} <= mapping.keys())
+        targets = missing_circuit_references({"meetings": meetings}, previous, mapping.keys())
+        self.assertEqual([race["key"] for _, race in targets], [10])
 
     def test_scoring_results_and_final_snapshot_are_required(self):
         session_id = "openf1:session:10"

@@ -56,7 +56,7 @@ export function LocalReplay({ data, meeting, session, utc, busy, revision, onJob
   data: Season; meeting?: Meeting; session?: Session; utc: boolean; busy: boolean; revision: number;
   onJob?: (action: JobAction, focus?: number) => void;
 }) {
-  const [tab, setTab] = useState(!local && !session?.replay && session?.radio ? "Post-session radio" : "Re-Live");
+  const [tab, setTab] = useState(!session?.replay && session?.radio ? "Post-session radio" : "Re-Live");
   const [focus, setFocus] = useState<number>();
   const [end, setEnd] = useState(false);
   const frame = useRef<HTMLIFrameElement>(null);
