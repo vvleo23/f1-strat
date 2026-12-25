@@ -119,14 +119,15 @@ class SeasonArchiveTests(unittest.TestCase):
                 "session_name": name, "scheduled_end_utc": f"2027-04-04T{hour:02}:00:00Z",
                 "superseded_by_session_id": None, "is_cancelled": False, "status": "completed",
             }
-            for number, name, hour in ((1, "Practice 1", 10), (2, "Qualifying", 11), (3, "Race", 12))
+            for number, name, hour in ((1, "Practice 1", 10), (2, "Qualifying", 11), (3, "Race", 12), (11468, "Day 3", 9))
         ])
         previous = {"meetings": [{"sessions": [{
             "id": "openf1:session:1", "dataStatus": "available", "roster": {"12": {}},
         }]}]}
         catalog = SimpleNamespace(sessions=sessions)
         now = pd.Timestamp("2027-04-04T12:15:00Z")
-        self.assertEqual(pending_sessions(catalog, now, previous), {100: [1, 2]})
+        public_ids = {f"openf1:session:{number}" for number in (1, 2, 3)}
+        self.assertEqual(pending_sessions(catalog, now, previous, public_session_ids=public_ids), {100: [1, 2]})
 
     def test_refresh_preserves_complete_results_and_standings_on_partial_fetch(self):
         race_id = "openf1:session:10"

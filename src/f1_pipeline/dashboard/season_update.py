@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Collection
 from copy import deepcopy
 import json
 import os
@@ -38,11 +39,12 @@ def has_prediction(output: Path, session: dict) -> bool:
     return bool(pd.notna(cutoff) and pd.notna(start) and cutoff < start and prediction.get("rows"))
 
 
-def _eligible_sessions(catalog: SeasonCatalog, now: pd.Timestamp) -> pd.DataFrame:
+def _eligible_sessions(catalog: SeasonCatalog, now: pd.Timestamp, public_session_ids: Collection[str]) -> pd.DataFrame:
     sessions = catalog.sessions
     ends = pd.to_datetime(sessions["scheduled_end_utc"], utc=True, errors="coerce")
     return sessions.loc[
-        sessions["superseded_by_session_id"].isna() & ~sessions["is_cancelled"]
+        sessions["session_id"].isin(public_session_ids)
+        & sessions["superseded_by_session_id"].isna() & ~sessions["is_cancelled"]
         & ~sessions["status"].isin(("cancelled", "postponed"))
         & ends.le(now - pd.Timedelta(hours=1))
     ]
@@ -68,14 +70,16 @@ def pre_qualifying_training(target: dict, sessions: list[dict], now: pd.Timestam
     return max(candidates, key=lambda row: pd.Timestamp(row["end"]), default=None)
 
 
-def pending_sessions(catalog: SeasonCatalog, now: pd.Timestamp, previous: dict) -> dict[int, list[int]]:
+def pending_sessions(
+    catalog: SeasonCatalog, now: pd.Timestamp, previous: dict, *, public_session_ids: Collection[str],
+) -> dict[int, list[int]]:
     stored = _sessions(previous)
     standings = [
         {row["session_id"] for row in previous.get(key, {}).get("history", [])}
         for key in ("driverStandings", "constructorStandings")
     ]
     pending: dict[int, list[int]] = {}
-    eligible = _eligible_sessions(catalog, now)
+    eligible = _eligible_sessions(catalog, now, public_session_ids)
     scoring_sessions = eligible.loc[eligible["session_name"].str.casefold().isin(("race", "sprint"))]
     latest = None if scoring_sessions.empty else scoring_sessions.sort_values("scheduled_end_utc").iloc[-1]["session_id"]
     for row in eligible.itertuples():
@@ -254,7 +258,7 @@ def update_season(
     selected_core: list[int] = []
 
     def select_core(catalog: SeasonCatalog, cutoff: pd.Timestamp) -> dict[int, list[int]]:
-        pending = pending_sessions(catalog, cutoff, previous)
+        pending = pending_sessions(catalog, cutoff, previous, public_session_ids=calendar_sessions.keys())
         selected = {}
         for meeting_key, keys in reversed(list(pending.items())):
             due = [key for key in keys if may_attempt(jobs, f"Session results:{key}", now, reset=retry)]
@@ -305,9 +309,9 @@ def update_season(
     merge_snapshot(previous, data)
     catalog = load_season_catalog(season, manifest_dir=MANIFEST_DIR)
     now = pd.Timestamp.now(tz="UTC")
-    eligible = _eligible_sessions(catalog, now)
-    scoring = eligible.loc[eligible["session_name"].str.casefold().isin(("race", "sprint"))]
     sessions = _sessions(data)
+    eligible = _eligible_sessions(catalog, now, sessions.keys())
+    scoring = eligible.loc[eligible["session_name"].str.casefold().isin(("race", "sprint"))]
     meeting_names = {row["key"]: meeting["name"] for meeting in data["meetings"] for row in meeting["sessions"]}
     loaded = {row["key"]: row for row in sessions.values()}
     for key in selected_core:
