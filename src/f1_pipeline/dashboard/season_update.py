@@ -398,7 +398,10 @@ def update_season(
         if session["replay"]:
             session["replayFormat"] = "gzip"
         session["prediction"] = has_prediction(output, session)
-        session["radio"] = radio and (output / f"radio/{key}.json").is_file()
+        session["radio"] = radio and any(
+            clip["audio"] or clip.get("sourceUrl")
+            for clip in read_json(output / f"radio/{key}.json", {"clips": []})["clips"]
+        )
     missing = [source_session_key(key) for key in scoring["session_id"] if not scoring_result_available(sessions.get(key, {}))]
     data["archive"] = {
         "scoringAvailable": len(scoring) - len(missing), "scoringTotal": len(scoring), "missingScoring": missing, "live": True,

@@ -15,7 +15,7 @@ from f1_pipeline.dashboard.read_models import (
 from f1_pipeline.dashboard.team_radio import _clips, _time, _transcript
 from f1_pipeline.dashboard.web_data import records, season_payload, session_table
 from f1_pipeline.job_runner import read_job_progress
-from f1_pipeline.sources.team_radio import radio_audio_path
+from f1_pipeline.sources.team_radio import radio_audio_path, radio_recording_url
 
 
 def prediction_payload(key: int, *, calculation_dir: Path | None = None, include_actual: bool = True) -> dict:
@@ -78,7 +78,7 @@ def weekend_weather(
     return {"rows": rows}
 
 
-def radio_archive(key: int) -> dict:
+def radio_archive(key: int, *, include_source: bool = False) -> dict:
     now = pd.Timestamp.now(tz="UTC")
     roster = session_table(key, "drivers", None)
     return {"clips": [
@@ -86,6 +86,7 @@ def radio_archive(key: int) -> dict:
             "key": path.name.split(".")[0], "driver": clip["driver_number"], "name": clip["name"],
             "team": clip["team"], "time": clip["event_time"], "audio": clip["status"] == "available",
             "transcript": _transcript(path, clip, now, archive=True).get("text"),
+            **({"sourceUrl": radio_recording_url(clip.get("recording_url"))} if include_source else {}),
         }
         for path, clip in _clips(key, roster)
         if (checked := _time(clip.get("checked_at"))) is not None and checked <= now

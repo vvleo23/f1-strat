@@ -6,12 +6,29 @@ from unittest.mock import patch
 
 import pandas as pd
 
+from f1_pipeline.dashboard.season_media import publish_radio
 from f1_pipeline.dashboard.team_radio import has_radio_audio, radio_release_time
 from f1_pipeline.persistence import sha256
 from f1_pipeline.session_facts import normalize_session_fact
+from f1_pipeline.sources.team_radio import radio_recording_url
 
 
 class TeamRadioTest(unittest.TestCase):
+    def test_public_export_preserves_original_recording_when_archiving_fails(self) -> None:
+        source = "https://livetiming.formula1.com/static/event/TeamRadio/radio.mp3"
+        self.assertEqual(radio_recording_url(source), source)
+        self.assertIsNone(radio_recording_url(source.replace("livetiming.formula1.com", "example.test")))
+        archive = {"clips": [{"key": "clip", "time": "2026-07-26T14:00:00Z", "audio": True,
+                              "transcript": None, "sourceUrl": source}]}
+        with TemporaryDirectory() as work, patch(
+            "f1_pipeline.dashboard.season_media.radio_archive", return_value=archive,
+        ), patch("f1_pipeline.dashboard.season_media.radio_audio", return_value=None):
+            output = Path(work)
+            self.assertTrue(publish_radio(output, 1))
+            clip = json.loads((output / "radio/1.json").read_bytes())["clips"][0]
+            self.assertFalse(clip["audio"])
+            self.assertEqual(clip["sourceUrl"], source)
+
     def test_silver_clip_keeps_the_event_time_and_observed_metadata_time(self) -> None:
         event = pd.Timestamp("2026-07-26T14:00:00Z")
         retrieval = pd.Timestamp("2026-07-26T16:00:00Z")

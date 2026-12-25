@@ -4,7 +4,7 @@ import type { JobAction, Meeting, Season, Session } from "./data";
 import { local, request, time } from "./data";
 import { Replay } from "./Replay";
 
-type Clip = { key: string; driver: number; name: string; team: string | null; time: string; audio: boolean; transcript: string | null };
+type Clip = { key: string; driver: number; name: string; team: string | null; time: string; audio: boolean; transcript: string | null; sourceUrl?: string | null };
 
 function Archive({ session, focus, utc, revision }: {
   session: Session; focus: number | undefined; utc: boolean; revision: number;
@@ -26,6 +26,9 @@ function Archive({ session, focus, utc, revision }: {
   const visible = clips.filter(clip => scope === "All drivers" || clip.driver === focus
     || (scope === "Driver and team" && team && clip.team === team));
   const clip = visible.find(item => item.key === selected) ?? visible[0];
+  const audioSource = clip?.audio
+    ? local ? `/api/radio/${session.key}/${clip.key}` : `${import.meta.env.BASE_URL}data/radio/${session.key}/${clip.key}.mp3`
+    : clip?.sourceUrl;
   const parts = clip?.transcript?.match(/.{1,550}(?:\s|$)|.{1,550}/gs) ?? [];
   const page = Math.min(part, Math.max(0, parts.length - 1));
   return <>
@@ -39,8 +42,7 @@ function Archive({ session, focus, utc, revision }: {
     </div>
     {!clip ? <Empty text={clips.length ? "No clips match this filter." : status} /> :
       <div className="radio-archive-detail">
-        {clip.audio ? <audio controls preload="none" key={clip.key}
-          src={local ? `/api/radio/${session.key}/${clip.key}` : `${import.meta.env.BASE_URL}data/radio/${session.key}/${clip.key}.mp3`} />
+        {audioSource ? <audio controls preload="none" key={audioSource} src={audioSource} />
           : <p>Audio is unavailable for this clip.</p>}
         <h3>Automatic transcript</h3><p>{parts[page] ?? "No transcript available."}</p>
         {parts.length > 1 && <div className="view-toolbar">

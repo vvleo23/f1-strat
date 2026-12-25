@@ -133,7 +133,7 @@ def publish_prediction(output: Path, session: dict, training: dict, run) -> bool
 
 
 def publish_radio(output: Path, key: int) -> bool:
-    archive = radio_archive(key)
+    archive = radio_archive(key, include_source=True)
     for clip in archive["clips"]:
         if not clip["audio"]:
             continue
@@ -147,12 +147,13 @@ def publish_radio(output: Path, key: int) -> bool:
     for clip in archive["clips"]:
         old = previous.get(clip["key"])
         if old is not None:
-            clip["audio"] = clip["audio"] or old["audio"]
+            clip["audio"] = clip["audio"] or (old["audio"] and (output / f"radio/{key}/{clip['key']}.mp3").is_file())
             clip["transcript"] = clip["transcript"] or old["transcript"]
+            clip["sourceUrl"] = clip["sourceUrl"] or old.get("sourceUrl")
         previous[clip["key"]] = clip
     archive["clips"] = sorted(previous.values(), key=lambda clip: (clip["time"], clip["key"]))
     atomic_json(archive, output / f"radio/{key}.json")
-    return any(clip["audio"] for clip in archive["clips"])
+    return any(clip["audio"] or clip.get("sourceUrl") for clip in archive["clips"])
 
 
 def remove_radio_exports(output: Path) -> bool:

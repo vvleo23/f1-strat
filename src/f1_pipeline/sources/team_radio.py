@@ -41,8 +41,13 @@ def radio_audio_path(manifest_path: Path, record: dict) -> Path | None:
     return None
 
 
-def _download_audio(url: str, manifest_path: Path) -> str:
-    source = urlsplit(url)
+def radio_recording_url(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        source = urlsplit(value)
+    except ValueError:
+        return None
     if (
         source.scheme != "https"
         or source.netloc != "livetiming.formula1.com"
@@ -50,6 +55,12 @@ def _download_audio(url: str, manifest_path: Path) -> str:
         or "/TeamRadio/" not in source.path
         or not source.path.lower().endswith(".mp3")
     ):
+        return None
+    return value
+
+
+def _download_audio(url: str, manifest_path: Path) -> str:
+    if not radio_recording_url(url):
         raise ValueError("Recording URL is outside the F1 Live Timing team radio archive.")
     temporary_path = None
     try:
