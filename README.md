@@ -2,6 +2,12 @@
 
 A Python data pipeline for Formula 1 race-weekend data, with a dashboard for loading, inspecting, and replaying sessions.
 
+## Project structure
+
+- [Source adapters and weekend ingestion](src/f1_pipeline/sources/) load OpenF1 session data, resolve circuit coordinates through Wikidata, and capture Open-Meteo forecasts. FastF1 supports a separate cross-check.
+- The pipeline keeps immutable Bronze snapshots under `data/raw/` and validated Silver facts, season dimensions, and manifests under `data/curated/`. Manifests record source, status, retrieval time, and snapshot references. Calculation outputs are stored under `data/artifacts/`.
+- The [local scheduler](src/f1_pipeline/scheduler.py) and [job service](src/f1_pipeline/job_service.py) run ingestion jobs. The [Dashboard workflow](.github/workflows/dashboard.yml) runs scheduled ingestion and packages the public export. The [React dashboard](web/) reads the curated views and exports.
+
 ## Dashboard
 
 The React dashboard uses manifest-backed views in two builds. The public dashboard provides the calendar, session results, standings, driver and teammate comparisons, pit stops, F1.5, weekend weather, recorded timing, Re-Live, team radio when approved, qualifying predictions, and pipeline activity. The weekend page shows session start times, the selected session's classification, and the qualifying prediction. Race strategy and interactive job controls are part of the local application.
@@ -17,10 +23,12 @@ The local Replay page defaults to the existing Re-Live renderer with Circle of D
 ### GitHub Pages
 
 1. Run **Dashboard → update** with `publish` off to validate the export. An explicit season retries incomplete jobs for that season. Use `backfill` with `2026` to validate the full 2026 results archive or `reuse` with the run ID of its approved export.
-2. Set **Settings → Pages → Source** to **GitHub Actions**. Confirm redistribution before setting `PUBLISH_SEASON_DATA=true` and running `update` with `publish` enabled from `main`. Set `PUBLISH_TEAM_RADIO=true` only after confirming audio and transcript redistribution. For a first season export following an existing demo deployment, enable `bootstrap` if no approved checkpoint exists.
-3. Check the Actions summary for package size, session coverage, and job status. Successful exports are saved as Actions artifacts. The weekly checkpoint renews a valid export during the season pause. If a previously deployed repository loses its checkpoint, recover an approved artifact or explicitly bootstrap a new archive before resuming publication.
+2. Set **Settings → Pages → Source** to **GitHub Actions**. After confirming redistribution, open **Settings → Secrets and variables → Actions → Variables** and add the repository variable `PUBLISH_SEASON_DATA` with value `true`. For audio and transcripts, add `PUBLISH_TEAM_RADIO=true` after confirming their redistribution separately.
+3. Run `update` on `main` with `publish` enabled. If a previous deployment exists and the workflow reports a missing checkpoint, recover an approved artifact or use `bootstrap` to explicitly start a new archive. Open the dashboard URL from the successful **Deploy public dashboard** step. The run summary reports package size, session coverage, and job status.
 
 The workflow refreshes the OpenF1 calendar on Mondays and Thursdays at 03:13 UTC. At minutes 07, 22, 37, and 52 it checks a small saved job clock without contacting OpenF1. Forecast, prediction and completed-session jobs use the saved calendar and start when due. A manual update can refresh the calendar early. The workflow also revisits the previous season for incomplete work. Scheduled runs can be delayed, and GitHub disables them after 60 days without repository activity in a public repository. [GitHub schedule behavior](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
+
+Approved season exports, the saved calendar, and the next job time are stored as Actions artifacts. The scheduled calendar runs also renew the season export checkpoint when there are no new results. Incremental runs preserve the previous export and add new sessions in batches.
 
 Pages defaults to the latest prior season with data until Monday at 00:00 UTC in the week of the first scheduled session of the new season. Cancelled and postponed sessions do not affect the switch. The new calendar can be opened from the season selector as soon as it is available. The switch is calculated from the calendar each year.
 
@@ -35,15 +43,17 @@ For a local preview, run `npm --prefix web run build:pages` and set `PYTHONPATH=
 Provide an automated pipeline that makes Formula 1 session data and weather forecasts available together with clear origin and consistent timestamps. This provides a reproducible foundation for race-weekend analyses, historical replay, and comparisons between forecasts and observed weather.
 Sources used:
 - **OpenF1:** session metadata, laps, results, race events, and observed track weather.
-- **FastF1:** independent checks of lap and observed weather data.
+- **FastF1:** independent checks of lap counts and lap times. Observed weather is stored when available.
 - **Open-Meteo:** weather forecasts for the circuit and session times.
 - **Wikidata:** circuit identity and geographic coordinates for weather requests.
 
 ## Verification
 
+With the Python environment active and `PYTHONPATH=src`, run `python -m unittest discover -s tests/unit`. From the project root, run `npm --prefix web run build` and `npm --prefix web run build:pages` to check both frontend builds. The static export validator runs with `python -m f1_pipeline.dashboard.season_update --verify --export web/pages-dist/data` after a season update.
+
 - Race results, standings, wins, podiums, and teammate comparisons.
 - F1.5 Grand Prix and Sprint results with custom team and driver exclusions.
-- Teammate comparisons with overall, Dry, and Wet values and qualifying/race head-to-head; Sprint and Sprint Qualifying count as race and qualifying. Wet requires observed rain, a recorded intermediate/wet stint, or an explicit wet-weather race-control message; forecasts are excluded.
+- Teammate comparisons with overall, Dry, and Wet values and qualifying/race head-to-head. Sprint and Sprint Qualifying count as race and qualifying. Wet requires observed rain, a recorded intermediate/wet stint, or an explicit wet-weather race-control message.
 - Lap pace and tyre-stint analysis, including OpenF1/FastF1 comparisons.
 - Forecast versus observed track weather.
 - Track geometry and historical replay with a shared decision-time boundary.
@@ -53,7 +63,7 @@ These analyses verify the data flow and expose limitations. Broader model valida
 
 ## Scheduling and reliability
 
-Run `python -m f1_pipeline.scheduler --season 2026 --watch` in a separate terminal. It waits for known event times and refreshes the calendar at startup and each wake-up. A failed refresh records its error and falls back to the existing local calendar when available. Changes that move an event before the next known wake-up require a scheduler restart.
+To use the local scheduler, run `python -m f1_pipeline.scheduler --season 2026 --watch` in a separate terminal. It waits for known event times and refreshes the calendar at startup and each wake-up. A failed refresh records its error and falls back to the existing local calendar when available. Changes that move an event before the next known wake-up require a scheduler restart.
 
 | Trigger | Action |
 |---|---|
@@ -61,7 +71,7 @@ Run `python -m f1_pipeline.scheduler --season 2026 --watch` in a separate termin
 | Planned session end +1 h | Attempt Core ingestion for that session. |
 | Planned session end +5 h | Retry only after an incomplete or failed first attempt. |
 
-The retry is five hours after session end, four hours after the first scheduled attempt. The one-hour delay provides a buffer beyond [OpenF1's live window](https://openf1.org/#access), which ends 30 minutes after a session. Delays, outdated calendar data, or another live session can still prevent access; these times do not guarantee source availability. Automatic Core loads exclude high-volume replay/location data.
+The retry is five hours after session end, four hours after the first scheduled attempt. The one-hour delay provides a buffer beyond OpenF1's live window, which ends 30 minutes after a session. Delays, outdated calendar data, or another live session can still prevent access. The local scheduler automatically loads Core data. The hosted workflow also queues replay as described above. [OpenF1 access](https://openf1.org/#access)
 
 ## AI assistance
 
@@ -85,7 +95,7 @@ Install Python 3.14 and download or clone this repository.
 
 ### Step 1: Install dependencies
 
-`requirements.txt` pins the directly used packages to the versions tested with Python 3.14. Transitive dependencies are resolved by pip and are not fully locked; FastF1 installs Matplotlib as a dependency.
+`requirements.txt` pins the directly used packages to the versions tested with Python 3.14. Pip resolves transitive dependencies, including Matplotlib through FastF1.
 
 Windows PowerShell:
 
@@ -162,6 +172,4 @@ Open [localhost:8502](http://localhost:8502). A fresh checkout starts with the b
 
 The previous Streamlit dashboard is available locally with `python -m streamlit run src/f1_pipeline/dashboard/app.py`.
 
-Optional automatic loading uses a third terminal with the same environment: `python -m f1_pipeline.scheduler --season 2026 --watch`. See [scheduling and reliability](#scheduling-and-reliability) for timing, retries, and restart limits.
-
-### Step 5: Profit!
+For optional automatic loading, run `python -m f1_pipeline.scheduler --season 2026 --watch` in a third terminal with the same environment. See [scheduling and reliability](#scheduling-and-reliability) for timing, retries, and restart limits.

@@ -35,7 +35,8 @@ The Single Runs `run` parameter is the model initialization time, not its public
 
 The Hungary acceptance run loads the ECMWF IFS run initialized at `2026-07-26T00:00:00Z`. The pipeline stores 168 hourly rows, the immutable raw response, normalized Silver facts, hashes, and the exact request. When explicit run times are omitted, it selects the latest 00/06/12/18 UTC model cycle whose initialization plus a conservative six-hour publication allowance is not later than `decision_time`. This policy is not proof of observed historical availability. The returned forecast horizon must cover the selected target session.
 
-- Store explicit Single Run responses at `T-24 h`, `T-6 h`, and `T-1 h` for each relevant session.
+The local scheduler attempts captures at `T-24 h`, `T-6 h`, and `T-1 h`. The public season workflow starts seeking a capture within 24 hours of the scheduled start and retains the observed retrieval time when a fetch succeeds before the session. Public weather views only use documented availability, such as an observed capture or recorded provider publication time.
+
 - Read the validated WGS84 circuit point from curated Wikidata master data; never geocode a circuit or city name inside the weather job.
 - Batch required variables and locations to stay within provider limits.
 - Write each response atomically and never replace an earlier valid snapshot.
