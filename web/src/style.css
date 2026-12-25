@@ -158,6 +158,8 @@ main { position: relative; display: grid; grid-template-rows: var(--header) minm
 .analysis-panel > .empty { flex: 1; }
 .data-table { display: grid; grid-template-rows: minmax(0, 1fr) 37px; flex: 1; min-height: 0; min-width: 0; }
 .table-viewport { min-height: 0; overflow: hidden; }
+.wide-table { overflow-x: auto; overflow-y: hidden; }
+.wide-table td { white-space: nowrap; }
 table { border-collapse: collapse; width: 100%; table-layout: auto; text-align: left; font-variant-numeric: tabular-nums; }
 th, td { padding: 0 10px; }
 th { height: 36px; border-bottom: 1px solid #ffffff22; color: #b7becd; font-size: 11px; font-weight: 650; }

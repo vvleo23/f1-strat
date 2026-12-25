@@ -52,6 +52,7 @@ Sources used:
 With the Python environment active and `PYTHONPATH=src`, run `python -m unittest discover -s tests/unit`. From the project root, run `npm --prefix web run build` and `npm --prefix web run build:pages` to check both frontend builds. The static export validator runs with `python -m f1_pipeline.dashboard.season_update --verify --export web/pages-dist/data` after a season update.
 
 - Race results, standings, wins, podiums, and teammate comparisons.
+- **Driver stats → Qualifying to finish** shows season totals and race details for Grand Prix positions and points gained or lost. Position change is qualifying rank minus classified race rank. Points change is recorded race points minus a hypothetical qualifying baseline of 25, 18, 15, 12, 10, 8, 6, 4, 2, and 1 for P1 through P10, and zero from P11. Each metric sums only comparable rounds.
 - F1.5 Grand Prix and Sprint results with custom team and driver exclusions.
 - Teammate comparisons with overall, Dry, and Wet values and qualifying/race head-to-head. Sprint and Sprint Qualifying count as race and qualifying. Wet requires observed rain, a recorded intermediate/wet stint, or an explicit wet-weather race-control message.
 - Lap pace and tyre-stint analysis, including OpenF1/FastF1 comparisons.

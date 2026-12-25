@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { ChevronLeft, ChevronRight, Flag, BarChart3 } from "lucide-react";
 import { dash, local, request, sessionName, time } from "./data";
 import type { FinalRange, Meeting, Season, Session, Standing } from "./data";
+import { qualifyingToFinish, summarizeQualifyingToFinish } from "./qualifyingToFinish";
 
 type Column = { label: string; value: ReactNode };
 type Row = { key: string | number; cells: Column[] };
@@ -34,7 +35,7 @@ export function Pages({ count, size, page, setPage }: {
   </div>;
 }
 
-export function DataTable({ rows, empty }: { rows: Row[]; empty: string }) {
+export function DataTable({ rows, empty, wide = false }: { rows: Row[]; empty: string; wide?: boolean }) {
   const viewport = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState(8);
   const [page, setPage] = useState(0);
@@ -46,7 +47,7 @@ export function DataTable({ rows, empty }: { rows: Row[]; empty: string }) {
   }, []);
   const current = Math.min(page, Math.max(0, Math.ceil(rows.length / size) - 1));
   return <div className="data-table">
-    <div ref={viewport} className="table-viewport">
+    <div ref={viewport} className={wide ? "table-viewport wide-table" : "table-viewport"}>
       {rows.length ? <table>
         <thead><tr>{rows[0].cells.map(cell => <th key={cell.label} scope="col">{cell.label}</th>)}</tr></thead>
         <tbody>{rows.slice(current * size, (current + 1) * size).map(row =>
@@ -218,6 +219,10 @@ function Ranges({ data, ranges }: { data: Season; ranges: FinalRange[] }) {
 export function DriverStats({ data }: { data: Season }) {
   const [view, setView] = useState("Overview");
   const [direction, setDirection] = useState("Gained");
+  const tabs = <Segments values={["Overview", "Grid to finish", "Qualifying to finish"]} value={view} setValue={setView} />;
+  if (view === "Qualifying to finish") {
+    return <QualifyingToFinish key={data.season} data={data}>{tabs}</QualifyingToFinish>;
+  }
   if (view === "Grid to finish") {
     const changes = data.meetings.flatMap(meeting => meeting.sessions.filter(session => session.name === "Race").flatMap(session =>
       (session.grid ?? []).flatMap(grid => {
@@ -227,7 +232,7 @@ export function DriverStats({ data }: { data: Season }) {
       }))).filter(row => direction === "Gained" ? row.change > 0 : row.change < 0)
       .sort((a, b) => direction === "Gained" ? b.change - a.change : a.change - b.change);
     return <>
-      <div className="view-toolbar"><Segments values={["Overview", "Grid to finish"]} value={view} setValue={setView} />
+      <div className="view-toolbar">{tabs}
         <Segments values={["Gained", "Lost"]} value={direction} setValue={setDirection} /></div>
       <DataTable key={direction} rows={changes.map(({ meeting, session, row, grid, change }) => ({
         key: `${session.key}:${grid.driver_number}`, cells: cells({
@@ -247,7 +252,7 @@ export function DriverStats({ data }: { data: Season }) {
       verifiedStarts: results.every(row => row.dns !== null) };
   }).sort((a, b) => b.wins - a.wins || b.podiums - a.podiums);
   return <>
-    <div className="view-toolbar"><Segments values={["Overview", "Grid to finish"]} value={view} setValue={setView} />
+    <div className="view-toolbar">{tabs}
       <span className="toolbar-note">Grand Prix results · {sessions.length} recorded rounds</span></div>
     <DataTable rows={rows.map(row => ({
       key: row.number, cells: cells({ Driver: <DriverName data={data} number={row.number} />,
@@ -256,6 +261,54 @@ export function DriverStats({ data }: { data: Season }) {
         "Best finish": row.positions.length ? `P${Math.min(...row.positions)}` : null,
       }),
     }))} empty="Driver statistics require recorded Grand Prix results." />
+  </>;
+}
+
+function signedChange(value: number | null) {
+  return value !== null && value > 0 ? `+${value}` : value;
+}
+
+function QualifyingToFinish({ data, children }: { data: Season; children: ReactNode }) {
+  const [view, setView] = useState("Season summary");
+  const [driver, setDriver] = useState("");
+  const changes = qualifyingToFinish(data.meetings);
+  const summaries = summarizeQualifyingToFinish(changes).map(row => ({
+    ...row, name: (row.race.roster[row.number] ?? data.drivers[row.number])?.full_name ?? `#${row.number}`,
+  })).sort((a, b) => a.name.localeCompare(b.name) || a.number - b.number);
+  const selectedDriver = summaries.some(row => String(row.number) === driver) ? driver : "";
+  const details = view === "Race details";
+  const rows = details
+    ? changes.filter(row => !selectedDriver || String(row.number) === selectedDriver).map(row => ({
+      key: `${row.race.key}:${row.number}`,
+      cells: cells({
+        Weekend: row.meeting.name,
+        Driver: <DriverName data={data} number={row.number} session={row.race} />,
+        Qualifying: row.qualifyingPosition, Finish: row.finish, "Position change": signedChange(row.positionChange),
+        "Qualifying points baseline": row.baseline, "Race points": row.points, "Points change": signedChange(row.pointsChange),
+      }),
+    }))
+    : summaries.toSorted((a, b) => (b.points.net ?? -Infinity) - (a.points.net ?? -Infinity)).map(row => ({
+      key: row.number,
+      cells: cells({
+        Driver: <DriverName data={data} number={row.number} session={row.race} />,
+        "Places gained": row.positions.gained, "Places lost": row.positions.lost,
+        "Net places": signedChange(row.positions.net), "Position comparisons": row.positions.compared,
+        "Points gained": row.points.gained, "Points lost": row.points.lost,
+        "Net points": signedChange(row.points.net), "Points comparisons": row.points.compared,
+      }),
+    }));
+
+  return <>
+    <div className="view-toolbar">{children}
+      <Segments values={["Season summary", "Race details"]} value={view} setValue={setView} />
+      {details && <label>Driver<select value={selectedDriver} onChange={event => setDriver(event.target.value)}>
+        <option value="">All drivers</option>
+        {summaries.map(row => <option key={row.number} value={row.number}>{row.name}</option>)}
+      </select></label>}
+      <span className="toolbar-note">Qualifying points baseline uses standard Grand Prix points.</span>
+    </div>
+    <DataTable key={`${view}:${selectedDriver}`} wide rows={rows}
+      empty="Comparable Grand Prix qualifying and race results are unavailable." />
   </>;
 }
 
