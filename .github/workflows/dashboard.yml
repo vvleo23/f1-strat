@@ -170,22 +170,34 @@ jobs:
           BOOTSTRAP: ${{ inputs.bootstrap }}
         run: |
           lookup() {
-            local runs run conclusion
-            runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$1&per_page=100" --jq '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main")] | sort_by(.created_at) | reverse | .[].workflow_run.id')" || return 1
-            for run in $runs; do
+            local runs run created conclusion
+            runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$1&per_page=100" --jq '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main")] | sort_by(.created_at) | reverse | .[] | [.workflow_run.id, .created_at] | @tsv')" || return 1
+            while read -r run created; do
+              if [[ -z "$run" ]]; then continue; fi
               conclusion="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .conclusion)" || return 1
-              if [[ "$conclusion" == "success" ]]; then printf '%s\n' "$run"; return; fi
-            done
+              if [[ "$conclusion" == "success" ]]; then printf '%s %s\n' "$run" "$created"; return; fi
+            done <<< "$runs"
           }
           artifact=season-live-export
-          run_id="$(lookup "$artifact")"
+          live="$(lookup "$artifact")"
+          read -r run_id live_created <<< "$live"
+          year="${SEASON:-$(date -u +%Y)}"
+          seed_run=""
+          seed_artifact=""
+          for candidate in "$year" "$((year - 1))"; do
+            candidate_artifact="season-export-$candidate"
+            seed="$(lookup "$candidate_artifact")"
+            read -r candidate_run candidate_created <<< "$seed"
+            if [[ -n "$candidate_run" && ( -z "$live_created" || "$candidate_created" > "$live_created" ) ]]; then
+              seed_run="$candidate_run"
+              seed_artifact="$candidate_artifact"
+              break
+            fi
+          done
           if [[ -z "$run_id" ]]; then
-            year="${SEASON:-$(date -u +%Y)}"
-            for candidate in "$year" "$((year - 1))"; do
-              artifact="season-export-$candidate"
-              run_id="$(lookup "$artifact")"
-              if [[ -n "$run_id" ]]; then break; fi
-            done
+            run_id="$seed_run"
+            artifact="$seed_artifact"
+            seed_run=""
           fi
           if [[ -z "$run_id" && "$PUBLISH" == "true" && "$BOOTSTRAP" != "true" ]]; then
             deployed="$(gh api "repos/$GITHUB_REPOSITORY/deployments?environment=github-pages&per_page=1" --jq length)"
@@ -194,7 +206,7 @@ jobs:
               exit 1
             fi
           fi
-          printf 'run_id=%s\nartifact=%s\n' "$run_id" "$artifact" >> "$GITHUB_OUTPUT"
+          printf 'run_id=%s\nartifact=%s\nseed_run=%s\nseed_artifact=%s\n' "$run_id" "$artifact" "$seed_run" "$seed_artifact" >> "$GITHUB_OUTPUT"
       - name: Restore the last approved dashboard snapshot
         if: env.DATASET == 'update' && steps.previous.outputs.run_id != ''
         uses: actions/download-artifact@v7
@@ -203,6 +215,14 @@ jobs:
           path: web/pages-dist/data
           github-token: ${{ github.token }}
           run-id: ${{ steps.previous.outputs.run_id }}
+      - name: Restore a newer verified season archive
+        if: env.DATASET == 'update' && steps.previous.outputs.seed_run != ''
+        uses: actions/download-artifact@v7
+        with:
+          name: ${{ steps.previous.outputs.seed_artifact }}
+          path: cache/season-seed
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.previous.outputs.seed_run }}
       - name: Load new sessions and update the static dashboard
         if: env.DATASET == 'update'
         id: update
@@ -216,6 +236,7 @@ jobs:
           if [[ -n "$SEASON" ]]; then options+=(--season "$SEASON" --retry); fi
           if [[ "$RADIO" == "true" ]]; then options+=(--radio); fi
           if [[ "$REFRESH_CALENDAR" != "true" ]]; then options+=(--cached-calendar); fi
+          if [[ -f cache/season-seed/index.json ]]; then options+=(--archive-seed cache/season-seed); fi
           python -m f1_pipeline.dashboard.season_update --export web/pages-dist/data --clock cache/season-jobs/clock.json "${options[@]}"
       - name: Decide whether to publish a new snapshot
         id: publication

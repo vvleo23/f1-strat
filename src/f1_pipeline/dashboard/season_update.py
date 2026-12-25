@@ -13,7 +13,7 @@ from f1_pipeline.analysis.championship_positions import scoring_calendar
 from f1_pipeline.dashboard.read_models import (
     DashboardDataError, MANIFEST_DIR, SeasonCatalog, load_season_catalog, source_meeting_key, source_session_key,
 )
-from f1_pipeline.dashboard.season_archive import backfill, scoring_result_available, validate_archive, write_extras
+from f1_pipeline.dashboard.season_archive import backfill, scoring_result_available, validate_archive, verify_export, write_extras
 from f1_pipeline.dashboard.season_media import (
     JOB_ERRORS, capture_forecast, may_attempt, next_attempt, publish_prediction, publish_radio,
     publish_replay, read_json, record_job, remove_radio_exports,
@@ -175,6 +175,44 @@ def _merge_weather(root: Path, season: int, meeting: dict, previous: dict) -> tu
         if row["forecast"] is None and same_coordinates and not meeting.get("locationConflict"):
             row["forecast"] = old.get("forecast")
     return current, current != stored
+
+
+def restore_archive_seed(output: Path, archive: Path) -> None:
+    index = read_json(output / "index.json", {"version": 1, "seasons": []})
+    for season in read_json(archive / "index.json", {})["seasons"]:
+        verify_export(season, archive)
+        season_file = Path(f"season/{season}.json")
+        previous = read_json(output / season_file, {})
+        data = read_json(archive / season_file, {})
+        merge_snapshot(previous, data)
+        previous_sessions = _sessions(previous)
+        for identity, row in _sessions(data).items():
+            saved = previous_sessions.get(identity, {})
+            for field in ("replay", "replayFormat", "prediction", "radio"):
+                if field in saved:
+                    row[field] = saved[field]
+        previous_meetings = {meeting["key"]: meeting for meeting in previous.get("meetings", [])}
+        for meeting in data["meetings"]:
+            key = meeting["key"]
+            path = Path(f"weather/{season}/{key}.json")
+            payload = read_json(archive / path, {})
+            old_meeting = previous_meetings.get(key)
+            if old_meeting is not None and meeting["circuitId"] == old_meeting["circuitId"]:
+                old_weather = read_json(output / path, {"rows": []})
+                recorded = {(row["key"], row["start"]): row for row in old_weather["rows"]}
+                same_location = (meeting["lat"], meeting["lon"]) == (old_meeting["lat"], old_meeting["lon"])
+                for row in payload["rows"]:
+                    old = recorded.get((row["key"], row["start"]), {})
+                    if row["observed"] is None:
+                        row["observed"] = old.get("observed")
+                    if row["forecast"] is None and same_location and not meeting.get("locationConflict"):
+                        row["forecast"] = old.get("forecast")
+            atomic_json(payload, output / path)
+        for path in (Path(f"teammates/{season}.json"), Path(f"f1-5/{season}.json")):
+            atomic_json(read_json(archive / path, {}), output / path)
+        atomic_json(data, output / season_file)
+        index["seasons"] = sorted({*index["seasons"], season}, reverse=True)
+    atomic_json(index, output / "index.json")
 
 
 def update_season(
@@ -509,6 +547,7 @@ def main() -> None:
     parser.add_argument("--verify", action="store_true")
     parser.add_argument("--cached-calendar", action="store_true")
     parser.add_argument("--clock", type=Path)
+    parser.add_argument("--archive-seed", type=Path)
     args = parser.parse_args()
     if args.verify:
         verify_pages_export(args.export)
@@ -516,11 +555,13 @@ def main() -> None:
     now = pd.Timestamp.now(tz="UTC")
     active = now.year
     selected = args.season or active
+    if args.archive_seed is not None:
+        restore_archive_seed(args.export, args.archive_seed)
     removed = not args.radio and remove_radio_exports(args.export)
     changed = update_season(selected, args.export, radio=args.radio, retry=args.retry, refresh_calendar=not args.cached_calendar)
     if args.season is None and (not changed or not args.cached_calendar) and (args.export / f"season/{active - 1}.json").is_file():
         changed = update_season(active - 1, args.export, radio=args.radio, refresh_calendar=not args.cached_calendar) or changed
-    changed = update_index(args.export, pd.Timestamp.now(tz="UTC"), selected) or changed or removed
+    changed = update_index(args.export, pd.Timestamp.now(tz="UTC"), selected) or changed or removed or args.archive_seed is not None
     if args.clock is not None:
         due = next_pipeline_wake(args.export, pd.Timestamp.now(tz="UTC"), radio=args.radio)
         atomic_json({"nextWake": int(due.timestamp()) if due is not None else None, "radio": args.radio}, args.clock)

@@ -7,7 +7,9 @@ import pandas as pd
 
 from f1_pipeline.dashboard.read_models import DashboardDataError
 from f1_pipeline.dashboard.season_archive import validate_archive
-from f1_pipeline.dashboard.season_update import merge_snapshot, next_pipeline_wake, pending_sessions, pre_qualifying_training, update_index
+from f1_pipeline.dashboard.season_update import (
+    merge_snapshot, next_pipeline_wake, pending_sessions, pre_qualifying_training, restore_archive_seed, update_index,
+)
 from f1_pipeline.dashboard.season_media import read_json
 from f1_pipeline.persistence import atomic_json
 from f1_pipeline.dashboard.web_extras import teammate_metrics
@@ -157,3 +159,35 @@ class SeasonArchiveTests(unittest.TestCase):
         self.assertEqual(current["meetings"][0]["lat"], 47.0)
         self.assertEqual(current["meetings"][0]["sessions"][0]["results"], race["results"])
         self.assertEqual(current["driverStandings"]["rows"], rows)
+
+    def test_new_archive_seeds_the_live_export_without_losing_media_or_other_seasons(self):
+        with TemporaryDirectory() as directory:
+            output, archive = Path(directory) / "live", Path(directory) / "new"
+            race = {
+                "id": "openf1:session:10", "name": "Race", "start": "2026-03-01T10:00:00Z",
+                "end": "2026-03-01T12:00:00Z", "status": "completed", "dataStatus": "available",
+                "roster": {}, "results": [], "replay": True, "replayFormat": "gzip",
+            }
+            meeting = {"key": 7, "circuitId": "circuit:1", "lat": 47.0, "lon": 19.0}
+            standings = {"rows": [], "history": []}
+            live = {"season": 2026, "meetings": [{**meeting, "sessions": [race]}], "drivers": {}, "teams": {},
+                    "driverStandings": standings, "constructorStandings": standings}
+            actual = {"driver_number": 12, "position": 1, "points": 25, "dns": False, "dsq": False}
+            new = {**live, "meetings": [{**meeting, "sessions": [{**race, "results": [actual], "replay": False}]}],
+                   "archive": {"scoringAvailable": 1, "scoringTotal": 1, "errors": []}}
+            atomic_json({"version": 1, "seasons": [2026, 2025]}, output / "index.json")
+            atomic_json(live, output / "season/2026.json")
+            atomic_json({"season": 2025}, output / "season/2025.json")
+            atomic_json({"version": 1, "seasons": [2026]}, archive / "index.json")
+            atomic_json(new, archive / "season/2026.json")
+            for path in ("weather/2026/7.json", "teammates/2026.json", "f1-5/2026.json"):
+                atomic_json({"rows": []}, archive / path)
+
+            restore_archive_seed(output, archive)
+
+            merged = read_json(output / "season/2026.json", {})
+            session = merged["meetings"][0]["sessions"][0]
+            self.assertEqual(session["results"], [actual])
+            self.assertTrue(session["replay"])
+            self.assertEqual(read_json(output / "index.json", {})["seasons"], [2026, 2025])
+            self.assertEqual(read_json(output / "season/2025.json", {}), {"season": 2025})

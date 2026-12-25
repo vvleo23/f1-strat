@@ -28,7 +28,7 @@ The local Replay page defaults to the existing Re-Live renderer with Circle of D
 
 The workflow refreshes the OpenF1 calendar on Mondays and Thursdays at 03:13 UTC. At minutes 07, 22, 37, and 52 it checks a small saved job clock without contacting OpenF1. Forecast, prediction and completed-session jobs use the saved calendar and start when due. A manual update can refresh the calendar early. The workflow also revisits the previous season for incomplete work. Scheduled runs can be delayed, and GitHub disables them after 60 days without repository activity in a public repository. [GitHub schedule behavior](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
 
-Approved season exports, the saved calendar, and the next job time are stored as Actions artifacts. The scheduled calendar runs also renew the season export checkpoint when there are no new results. Incremental runs preserve the previous export and add new sessions in batches.
+Approved season exports, the saved calendar, and the next job time are stored as Actions artifacts. The scheduled calendar runs also renew the season export checkpoint when there are no new results. Incremental runs add new sessions in batches. If a newer verified backfill is available, the next update incorporates its results while preserving the previous export's other seasons and replay files.
 
 Pages defaults to the latest prior season with data until Monday at 00:00 UTC in the week of the first scheduled session of the new season. Cancelled and postponed sessions do not affect the switch. The new calendar can be opened from the season selector as soon as it is available. The switch is calculated from the calendar each year.
 
