@@ -25,33 +25,27 @@ from f1_pipeline.persistence import atomic_json
 from f1_pipeline.settings import PROJECT_ROOT
 from f1_pipeline.sources.openf1 import OpenF1Client, OpenF1Error
 from f1_pipeline.sources.openf1_weekend import OpenF1WeekendError, ingest_weekend, normalize_session_type
-from f1_pipeline.sources.weekend_weather_pipeline import _load_master_outputs, run_weekend_weather_pipeline
-from f1_pipeline.sources.wikidata import load_reviewed_circuits
+from f1_pipeline.sources.weekend_weather_pipeline import _enrich_circuit, _load_master_outputs, run_weekend_weather_pipeline
+from f1_pipeline.sources.wikidata import WikidataError, load_circuit_reference, load_reviewed_circuits
 
 
 def _sessions(data: dict) -> dict:
     return {row["id"]: row for meeting in data.get("meetings", []) for row in meeting["sessions"]}
 
 
-def missing_circuit_references(calendar: dict, previous: dict, reviewed: Collection[int]) -> list[tuple[dict, dict]]:
-    pending = {f"openf1:circuit:{key}" for key in reviewed}
+def missing_circuit_references(calendar: dict, previous: dict, reviewed: Collection[int]) -> list[tuple[dict, int]]:
+    pending = {f"openf1:circuit:{key}": key for key in reviewed}
     for snapshot in (calendar, previous):
-        pending.difference_update(
-            meeting["circuitId"] for meeting in snapshot.get("meetings", [])
-            if meeting["lat"] is not None and meeting["lon"] is not None and not meeting.get("locationConflict")
-        )
+        for meeting in snapshot.get("meetings", []):
+            if meeting["lat"] is not None and meeting["lon"] is not None and not meeting.get("locationConflict"):
+                pending.pop(meeting["circuitId"], None)
     targets = []
     for meeting in calendar["meetings"]:
-        circuit = meeting["circuitId"]
-        if circuit not in pending or meeting["status"] in {"cancelled", "postponed"} or meeting.get("locationConflict"):
+        if meeting.get("locationConflict"):
             continue
-        race = next((
-            row for row in meeting["sessions"]
-            if row["name"].casefold() == "race" and row["status"] not in {"cancelled", "postponed"}
-        ), None)
-        if race:
-            targets.append((meeting, race))
-            pending.remove(circuit)
+        key = pending.pop(meeting["circuitId"], None)
+        if key is not None:
+            targets.append((meeting, key))
     return targets
 
 
@@ -136,6 +130,33 @@ def _standing_groups(data: dict, key: str, entry: str) -> dict[str, list[dict]]:
     }
 
 
+def fill_circuit_metadata(source: dict, target: dict) -> None:
+    source_meetings = {row["key"]: row for row in source.get("meetings", [])}
+    for meeting in target["meetings"]:
+        other = source_meetings.get(meeting["key"])
+        if (other is None or meeting.get("locationConflict") or other.get("locationConflict")
+                or meeting.get("circuitId") != other.get("circuitId") or meeting.get("country") != other.get("country")):
+            continue
+        coordinates = (other["lat"], other["lon"])
+        if None in coordinates:
+            continue
+        if meeting["lat"] is None or meeting["lon"] is None:
+            meeting["lat"], meeting["lon"] = coordinates
+        if meeting.get("elevation") is None and (meeting["lat"], meeting["lon"]) == coordinates:
+            meeting["elevation"] = other.get("elevation")
+
+
+def keep_verified_archive(previous: dict, refreshed: dict) -> dict:
+    archive = deepcopy(previous)
+    fill_circuit_metadata(refreshed, archive)
+    refreshed_sessions = _sessions(refreshed)
+    for identity, saved in _sessions(archive).items():
+        row = refreshed_sessions.get(identity)
+        if row is not None:
+            saved.update({field: row[field] for field in ("replay", "replayFormat", "prediction", "radio") if field in row})
+    return archive
+
+
 def merge_snapshot(previous: dict, current: dict) -> None:
     fresh_sessions = _sessions(current)
     old_sessions = _sessions(previous)
@@ -160,15 +181,7 @@ def merge_snapshot(previous: dict, current: dict) -> None:
         row["roster"] = old["roster"] | row["roster"]
         if row["dataStatus"] == "unavailable":
             row["dataStatus"] = old["dataStatus"]
-    old_meetings = {row["key"]: row for row in previous.get("meetings", [])}
-    for meeting in current["meetings"]:
-        old = old_meetings.get(meeting["key"], {})
-        if meeting.get("locationConflict") or meeting.get("circuitId") != old.get("circuitId"):
-            continue
-        if meeting["lat"] is None or meeting["lon"] is None:
-            meeting["lat"], meeting["lon"] = old["lat"], old["lon"]
-        if meeting.get("elevation") is None:
-            meeting["elevation"] = old.get("elevation")
+    fill_circuit_metadata(previous, current)
     current["drivers"] = previous.get("drivers", {}) | current["drivers"]
     current["teams"] = previous.get("teams", {}) | current["teams"]
     ends = {identity: row["end"] or "" for identity, row in fresh_sessions.items()}
@@ -288,18 +301,18 @@ def update_season(
             **kwargs,
         )
 
-    def attempt(kind: str, identity: str, row: dict, meeting: dict, operation) -> None:
+    def attempt(kind: str, identity: str, label: str, operation) -> None:
         try:
             status = "available" if operation() else "unavailable"
-        except JOB_ERRORS as error:
+        except (*JOB_ERRORS, WikidataError) as error:
             status = "unavailable"
-            print(f"{kind} for session {row['key']}: {error}", flush=True)
-        record_job(jobs, identity, f"{meeting['name']} · {row['name']}", status, now, reset=retry)
+            print(f"{kind} for {label}: {error}", flush=True)
+        record_job(jobs, identity, label, status, now, reset=retry)
 
     for meeting, row, active in sorted(upcoming, key=lambda item: item[1]["start"]):
         key = row["key"]
         if not (output / f"forecast/{key}.json").is_file() and may_attempt(jobs, f"Forecast:{key}", now, reset=retry):
-            attempt("Forecast", f"Forecast:{key}", row, meeting, lambda: capture_forecast(
+            attempt("Forecast", f"Forecast:{key}", f"{meeting['name']} · {row['name']}", lambda: capture_forecast(
                 output, row, lambda purpose, key, **options: run(meeting, purpose, key, **options),
             ))
         training = pre_qualifying_training(row, active, pd.Timestamp.now(tz="UTC"))
@@ -312,7 +325,7 @@ def update_season(
             continue
         identity = f"Qualifying prediction:{key}:{training['key']}"
         if may_attempt(jobs, identity, now, reset=retry):
-            attempt("Qualifying prediction", identity, row, meeting, lambda: publish_prediction(
+            attempt("Qualifying prediction", identity, f"{meeting['name']} · {row['name']}", lambda: publish_prediction(
                 output, row, training, lambda purpose, key, **options: run(meeting, purpose, key, **options),
             ))
 
@@ -341,13 +354,14 @@ def update_season(
     if not imminent:
         if refresh_calendar:
             reviewed, _ = load_reviewed_circuits()
-            for meeting, race in missing_circuit_references(calendar, previous, reviewed.keys()):
-                def resolve_reference() -> bool:
-                    manifest, _ = run(meeting, "forecast", race["key"], with_forecast=False)
-                    return manifest["jobs"].get("wikidata", {}).get("status") in {"available", "stale"}
+            def resolve_reference(circuit_key: int) -> bool:
+                reference, _ = load_circuit_reference(circuit_key)
+                _enrich_circuit(outputs["circuit"], reference, manifest_path=outputs["manifest"])
+                return True
 
-                identity = f"Circuit reference:{race['key']}"
-                attempt("Circuit reference", identity, race, meeting, resolve_reference)
+            for meeting, circuit_key in missing_circuit_references(calendar, previous, reviewed.keys()):
+                identity = f"Circuit reference:{meeting['circuitId']}"
+                attempt("Circuit reference", identity, meeting["name"], lambda: resolve_reference(circuit_key))
         backfill(season, select_core, client=client, outputs=outputs)
     replay_due = [
         (meeting, row) for meeting, row in reversed(completed)
@@ -370,9 +384,9 @@ def update_season(
             return publish_replay(output, season, meeting, row, radio=radio)
 
         for meeting, row in radio_due[:3]:
-            attempt("Team radio", f"Team radio:{row['key']}", row, meeting, lambda: export_radio(meeting, row["key"]))
+            attempt("Team radio", f"Team radio:{row['key']}", f"{meeting['name']} · {row['name']}", lambda: export_radio(meeting, row["key"]))
         for meeting, row in replay_due[:3]:
-            attempt("Replay", f"Replay:{row['key']}", row, meeting, lambda: export_replay(meeting, row))
+            attempt("Replay", f"Replay:{row['key']}", f"{meeting['name']} · {row['name']}", lambda: export_replay(meeting, row))
     data = season_payload(season, manifest_dir=MANIFEST_DIR)
     if not data["meetings"]:
         print(f"No calendar for {season} is ready for publication.", flush=True)
@@ -417,13 +431,7 @@ def update_season(
             except DashboardDataError as error:
                 print(f"Season archive verification: {error}", flush=True)
                 if previous.get("archive", {}).get("errors") == []:
-                    data = deepcopy(previous)
-                    previous_sessions = _sessions(data)
-                    for identity, row in sessions.items():
-                        if identity in previous_sessions:
-                            previous_sessions[identity].update({
-                                field: row[field] for field in ("replay", "replayFormat", "prediction", "radio") if field in row
-                            })
+                    data = keep_verified_archive(previous, data)
     old_meetings = {meeting["key"]: meeting for meeting in previous.get("meetings", [])}
     weather = {
         meeting["key"]: _merge_weather(output, season, meeting, old_meetings.get(meeting["key"], {}))

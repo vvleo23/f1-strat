@@ -144,6 +144,15 @@
     },
     {
       "source_system": "openf1",
+      "source_circuit_key": 149,
+      "wikidata_entity_id": "Q102141307",
+      "expected_label": "Jeddah Corniche Circuit",
+      "expected_country": "motor racing circuit",
+      "host_country": "Saudi Arabia",
+      "review_status": "reviewed"
+    },
+    {
+      "source_system": "openf1",
       "source_circuit_key": 150,
       "wikidata_entity_id": "Q547535",
       "expected_label": "Losail International Circuit",

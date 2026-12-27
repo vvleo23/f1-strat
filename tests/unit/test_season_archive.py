@@ -8,7 +8,7 @@ import pandas as pd
 from f1_pipeline.dashboard.read_models import DashboardDataError
 from f1_pipeline.dashboard.season_archive import validate_archive
 from f1_pipeline.dashboard.season_update import (
-    merge_snapshot, missing_circuit_references, next_pipeline_wake, pending_sessions,
+    keep_verified_archive, merge_snapshot, missing_circuit_references, next_pipeline_wake, pending_sessions,
     pre_qualifying_training, restore_archive_seed, update_index,
 )
 from f1_pipeline.dashboard.season_media import read_json
@@ -75,13 +75,31 @@ class SeasonArchiveTests(unittest.TestCase):
                         {"key": session, "name": "Race", "status": status},
                     ]}
 
-        meetings = [weekend(9, 10), weekend(65, 20), weekend(152, 30, "cancelled"),
+        meetings = [weekend(9, 10), weekend(65, 20), {**weekend(149, 30, "cancelled"), "sessions": []},
                     weekend(150, 40, conflict=True), weekend(999, 50), weekend(9, 60)]
         previous = {"meetings": [{**weekend(65, 20), "lat": 19.4, "lon": -99.1}]}
         mapping, _ = load_reviewed_circuits()
-        self.assertTrue({9, 65, 70, 150, 152} <= mapping.keys())
+        self.assertTrue({9, 65, 70, 149, 150, 152} <= mapping.keys())
         targets = missing_circuit_references({"meetings": meetings}, previous, mapping.keys())
-        self.assertEqual([race["key"] for _, race in targets], [10])
+        self.assertEqual([key for _, key in targets], [9, 149])
+
+    def test_verified_archive_keeps_new_circuit_references_without_replacing_standings(self):
+        meeting = {"key": 1, "circuitId": "openf1:circuit:9", "country": "United States",
+                   "lat": None, "lon": None, "sessions": [{"id": "race", "results": [{"position": 1}]}]}
+        second = {**meeting, "key": 2, "sessions": []}
+        previous = {"meetings": [meeting, second], "driverStandings": {"rows": [{"position_current": 1}]}}
+        fresh = {**meeting, "lat": 30.1328, "lon": -97.6411, "sessions": [{"id": "race", "results": [], "replay": True}]}
+        refreshed = {"meetings": [fresh, {**fresh, "key": 2, "country": "Canada", "sessions": []}],
+                     "driverStandings": {"rows": []}}
+
+        result = keep_verified_archive(previous, refreshed)
+
+        self.assertEqual(result["driverStandings"], previous["driverStandings"])
+        self.assertEqual(result["meetings"][0]["lat"], 30.1328)
+        self.assertEqual(result["meetings"][0]["lon"], -97.6411)
+        self.assertIsNone(result["meetings"][1]["lat"])
+        self.assertEqual(result["meetings"][0]["sessions"], [{"id": "race", "results": [{"position": 1}], "replay": True}])
+        self.assertIsNone(previous["meetings"][0]["lat"])
 
     def test_scoring_results_and_final_snapshot_are_required(self):
         session_id = "openf1:session:10"
