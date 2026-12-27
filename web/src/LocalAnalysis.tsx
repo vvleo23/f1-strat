@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { DataTable, Empty, TeamName } from "./Analysis";
+import { DataTable, Empty } from "./Analysis";
+import { TeamMark, TeamName } from "./TeamMark";
 import type { Meeting, Season, Session } from "./data";
 import { dash, day, local, request, sessionName, time } from "./data";
 import { scoreF15, type F15ScoringRows } from "./f15";
@@ -58,8 +59,8 @@ export function Weather({ season, meeting, utc, revision }: {
 
 type PredictionData = { rows: RecordRow[]; metrics: RecordRow[]; decisionTime?: string; status: string; reasons?: string[] };
 
-export function Prediction({ session, busy, onCalculate, revision, showcase = false, compact = false }: {
-  session?: Session; busy?: boolean; onCalculate?: () => void; revision: number; showcase?: boolean; compact?: boolean;
+export function Prediction({ session, teamColors, busy, onCalculate, revision, showcase = false, compact = false }: {
+  session?: Session; teamColors: Season["teams"]; busy?: boolean; onCalculate?: () => void; revision: number; showcase?: boolean; compact?: boolean;
 }) {
   const { data, error } = useLocal<PredictionData>(
     session && (local || showcase || session.prediction) ? `prediction/${session.key}` : null, revision,
@@ -78,6 +79,17 @@ export function Prediction({ session, busy, onCalculate, revision, showcase = fa
   });
   rows.sort((a, b) => Number(a.predicted_position ?? Infinity) - Number(b.predicted_position ?? Infinity));
   const selected = rows.find(row => String(row.driver_number) === focus) ?? rows[0];
+  const teamOf = (row: RecordRow) => typeof row.team_name === "string" && row.team_name
+    ? row.team_name : session?.roster[Number(row.driver_number)]?.team_name;
+  const teamLabel = (row: RecordRow) => {
+    const team = teamOf(row);
+    return team ? <TeamName name={team} color={teamColors[team]} /> : null;
+  };
+  const markedDriver = (row: RecordRow) => {
+    const team = teamOf(row);
+    return <span className="competitor">{team && <TeamMark name={team} color={teamColors[team]} />}
+      {row.name_acronym ?? row.driver_number}</span>;
+  };
   return <>
     <div className="view-toolbar">
       {local ? <button className="primary" disabled={!session?.start || session.status === "cancelled" || busy} onClick={onCalculate}>Calculate qualifying prediction</button>
@@ -87,7 +99,7 @@ export function Prediction({ session, busy, onCalculate, revision, showcase = fa
     </div>
     {compact && <div className="weekend-table"><DataTable empty={error || "Prediction is unavailable."}
       rows={rows.map(row => ({ key: String(row.driver_number), cells: makeCells({
-        Driver: row.name_acronym ?? row.driver_number, Prediction: row.predicted_position ?? dash,
+        Driver: markedDriver(row), Prediction: row.predicted_position ?? dash,
         Actual: row.actual_position ?? dash, Error: row.complex_position_error ?? dash,
       }) }))} /></div>}
     {!compact && <>
@@ -104,17 +116,17 @@ export function Prediction({ session, busy, onCalculate, revision, showcase = fa
         </select></label>}
       </div>
       {mode === "Driver focus" && selected ? <div className="metrics-strip"><div>
-        <strong>{selected.name_acronym} · {selected.team_name}</strong><span>Actual <b>{selected.actual_position ?? dash}</b></span>
+        <strong>{selected.name_acronym}</strong>{teamLabel(selected)}<span>Actual <b>{selected.actual_position ?? dash}</b></span>
         <span>Baseline <b>{selected.baseline_position ?? dash}</b></span><span>Prediction <b>{selected.predicted_position ?? dash}</b></span>
       </div><div><span>Top 15 <b>{percent(selected.top_15_probability)}</b></span><span>Top 10 <b>{percent(selected.top_10_probability)}</b></span>
         <span>Top 5 <b>{percent(selected.top_5_probability)}</b></span></div></div> :
       <DataTable key={mode} empty="No qualifying prediction rows are available." rows={rows.map(row => ({
         key: String(row.driver_number), cells: makeCells(mode === "Grid comparison" ? {
-          Driver: row.name_acronym, Team: row.team_name, Actual: row.actual_position, Baseline: row.baseline_position,
+          Driver: row.name_acronym, Team: teamLabel(row), Actual: row.actual_position, Baseline: row.baseline_position,
           Prediction: row.predicted_position, "Baseline error": row.baseline_position_error,
           "Prediction error": row.complex_position_error, Closer: row.closer_model,
         } : {
-          Driver: row.name_acronym, "Baseline (s)": number(row.baseline_lap_seconds, 3), "Predicted (s)": number(row.projected_lap_seconds, 3),
+          Driver: markedDriver(row), "Baseline (s)": number(row.baseline_lap_seconds, 3), "Predicted (s)": number(row.projected_lap_seconds, 3),
           "Gap (s)": number(row.projected_gap_seconds, 3), "Top 15": percent(row.top_15_probability),
           "Top 10": percent(row.top_10_probability), "Top 5": percent(row.top_5_probability), Sessions: row.evidence_count, Status: row.row_status,
         }),
@@ -171,7 +183,7 @@ export function F15({ season }: { season: Season }) {
           const included = !selectedTeams.includes(team);
           return <label className="f15-option" key={team}>
             <input type="checkbox" checked={included} onChange={() => setTeams(toggle(selectedTeams, team))} />
-            <TeamName data={season} name={team} /><small aria-hidden="true">{included ? "Included" : "Excluded"}</small>
+            <TeamName name={team} color={season.teams[team]} /><small aria-hidden="true">{included ? "Included" : "Excluded"}</small>
           </label>;
         })}</fieldset>
         <fieldset><legend>Drivers</legend>{data.drivers.filter(driver =>
@@ -195,16 +207,19 @@ export function F15({ season }: { season: Season }) {
         {season.meetings.find(meeting => meeting.id === item.meeting_id)?.name ?? item.meeting_id} · {item.session_name}
       </option>)}
     </select></label></div>}
-    <DataTable key={view + (chosen ?? "")} empty="No eligible local results are available under these exclusions." rows={rows.map(row => ({
-      key: String(row.driver_number ?? row.team_name), cells: makeCells(view === "Session" ? {
-        Driver: row.full_name, Team: row.team_name && <TeamName data={season} name={String(row.team_name)} />, Official: row.position, "F1.5 position": row.f1_5_position,
-        Status: row.result_status, Points: row.f1_5_points,
-      } : {
-        Rank: row.rank, [view === "Drivers" ? "Driver" : "Constructor"]: view === "Drivers" ? byName.get(Number(row.driver_number)) ?? row.driver_number
-          : row.team_name && <TeamName data={season} name={String(row.team_name)} />,
-        Points: row.f1_5_points,
-      }),
-    }))} />
+    <DataTable key={view + (chosen ?? "")} empty="No eligible local results are available under these exclusions." rows={rows.map(row => {
+      const team = typeof row.team_name === "string" && row.team_name
+        ? <TeamName name={row.team_name} color={season.teams[row.team_name]} /> : null;
+      return {
+        key: String(row.driver_number ?? row.team_name), cells: makeCells(view === "Session" ? {
+          Driver: row.full_name, Team: team, Official: row.position, "F1.5 position": row.f1_5_position,
+          Status: row.result_status, Points: row.f1_5_points,
+        } : {
+          Rank: row.rank, [view === "Drivers" ? "Driver" : "Constructor"]: view === "Drivers" ? byName.get(Number(row.driver_number)) ?? row.driver_number : team,
+          Points: row.f1_5_points,
+        }),
+      };
+    })} />
   </>;
 }
 

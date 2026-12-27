@@ -3,7 +3,7 @@ import type { GeoProjection } from "d3-geo";
 import type { Meeting } from "./data";
 
 export type Point = [number, number];
-export type FlightStop = { id: string; point: Point };
+export type FlightStop = { id: string; point: Point; scheduled: boolean };
 export type FlightLeg = { from: FlightStop; to: FlightStop; distance: number; position: (t: number) => Point };
 
 export function isScheduled({ status }: { status: string }) {
@@ -39,7 +39,7 @@ export function flightStop(meeting: Meeting | undefined): FlightStop | null {
   if (!meeting || meeting.lon === null || meeting.lat === null
     || Math.abs(meeting.lon) > 180 || Math.abs(meeting.lat) > 90
     || !Number.isFinite(meeting.lon) || !Number.isFinite(meeting.lat)) return null;
-  return { id: meeting.id, point: [meeting.lon, meeting.lat] };
+  return { id: meeting.id, point: [meeting.lon, meeting.lat], scheduled: isScheduled(meeting) };
 }
 
 export function flightLeg(from: FlightStop, to: FlightStop): FlightLeg {

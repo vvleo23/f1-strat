@@ -269,7 +269,7 @@ function App() {
               const choice = qualifyingSessions.find(row => row.key === Number(event.target.value));
               if (choice) onSession(choice);
             }}>{qualifyingSessions.map(row => <option value={row.key} key={row.key}>{row.name}</option>)}</select></label></div>
-            <Prediction key={predictionSession?.key} session={predictionSession} busy={busy} revision={reload}
+            <Prediction key={predictionSession?.key} session={predictionSession} teamColors={snapshot.teams} busy={busy} revision={reload}
               showcase={snapshot.showcase?.qualifying === predictionSession?.key}
               onCalculate={() => void submit("qualifying_prediction", undefined, predictionSession)} />
           </>}

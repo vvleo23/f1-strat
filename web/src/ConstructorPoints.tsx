@@ -1,14 +1,15 @@
 import { useId, useRef } from "react";
 import type { DriverContribution } from "./championshipStandings";
 import { dash } from "./data";
+import { TeamName } from "./TeamMark";
 
 const colors = ["#78b3f5", "#e9ad67", "#77d2b2", "#b99ae9", "#ec92a1", "#b0c978"];
 const color = (index: number) => colors[index % colors.length];
 const percentage = new Intl.NumberFormat("en", { style: "percent", maximumFractionDigits: 1 });
 const pointsFormat = new Intl.NumberFormat("en", { maximumFractionDigits: 2 });
 
-export function ConstructorPoints({ team, drivers, official, partial }: {
-  team: string; drivers: Map<number, DriverContribution>; official: number | null; partial: boolean;
+export function ConstructorPoints({ team, teamColor, drivers, official, partial }: {
+  team: string; teamColor?: string; drivers: Map<number, DriverContribution>; official: number | null; partial: boolean;
 }) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -47,7 +48,7 @@ export function ConstructorPoints({ team, drivers, official, partial }: {
         <i key={row.number} style={{ width: `${row.points / total * 100}%`, backgroundColor: color(index) }} />)}</span>
     </button>
     <div ref={popup} id={id} popover="auto" className="constructor-points-popup" onToggle={positionPopup}>
-      <h3>{team}</h3>
+      <h3><TeamName name={team} color={teamColor} /></h3>
       <p>{pointsFormat.format(total)} recorded driver points{partial ? " · Partial results" : ""}</p>
       {official !== null && Math.abs(official - total) > 0.000001 &&
         <p>{pointsFormat.format(official)} championship points</p>}

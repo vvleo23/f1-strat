@@ -1,10 +1,14 @@
 import { useEffect, useRef } from "react";
 import { ArrowUpRight, ChevronLeft, ChevronRight, Clock3, Download, MapPin, Play } from "lucide-react";
 import type { calendarFlyover } from "./calendarFlyover";
+import circuitOutlines from "./circuitOutlines.json";
 import { Globe } from "./Globe";
-import { day, flag, local, sessionName, time } from "./data";
+import { day, flag, flagCode, local, sessionName, time } from "./data";
 import type { JobAction, Meeting, Season, Session } from "./data";
 import { Prediction } from "./LocalAnalysis";
+import { DriverName } from "./Analysis";
+
+const outlines: Readonly<Record<string, { path: string }>> = circuitOutlines;
 
 export function Schedule({ data, meeting, current, calendar, defaultOpening, session, utc, onMeeting, onSession, onResults, onReplay, onJob, busy, onLocal, onWeather, onPrediction, predictionSession, revision, repository }: {
   data: Season; meeting: Meeting; current: Meeting; session?: Session; utc: boolean;
@@ -25,31 +29,47 @@ export function Schedule({ data, meeting, current, calendar, defaultOpening, ses
   const step = (direction: 1 | -1) => rail.current?.scrollBy({ left: direction * rail.current.clientWidth * .66, behavior: "smooth" });
   const roundIndex = data.meetings.findIndex(row => row.id === meeting.id);
   const cancelled = meeting.status === "cancelled";
+  const countryFlag = flagCode(meeting.countryCode);
+  const outline = meeting.circuitId && !meeting.locationConflict ? outlines[meeting.circuitId] : undefined;
   const selectedIsCurrent = meeting.id === current.id && !!current.end && Date.parse(current.end) >= Date.now();
   const statusLabel = cancelled ? "Cancelled" : selectedIsCurrent ? calendar.upcoming.has(meeting.id) ? "Next round" : "Current round" : meeting.status;
   return <section className="schedule" aria-label="Season schedule">
-    <div className="mobile-rounds">
-      <button className="icon-button" aria-label="Previous round" disabled={roundIndex <= 0}
-        onClick={() => onMeeting(data.meetings[roundIndex - 1])}><ChevronLeft size={17} /></button>
-      <select className="selection-control" aria-label="Weekend" value={meeting.key} onChange={event => {
-        const choice = data.meetings.find(row => row.key === Number(event.target.value));
-        if (choice) onMeeting(choice);
-      }}>{data.meetings.map(row => <option key={row.id} value={row.key}>
-        {row.round ? `R${String(row.round).padStart(2, "0")} · ` : ""}{row.name}
-      </option>)}</select>
-      <button className="icon-button" aria-label="Next round" disabled={roundIndex >= data.meetings.length - 1}
-        onClick={() => onMeeting(data.meetings[roundIndex + 1])}><ChevronRight size={17} /></button>
-    </div>
     <div className="globe-stage">
       <Globe season={data.season} meetings={data.meetings} selected={meeting} current={current} calendar={calendar}
-        defaultOpening={defaultOpening} onSelect={onMeeting} />
+        defaultOpening={defaultOpening} onSelect={onMeeting}>
+        <div className="mobile-rounds">
+          <button className="icon-button" aria-label="Previous round" disabled={roundIndex <= 0}
+            onClick={() => onMeeting(data.meetings[roundIndex - 1])}><ChevronLeft size={17} /></button>
+          <select className="selection-control" aria-label="Weekend" value={meeting.key} onChange={event => {
+            const choice = data.meetings.find(row => row.key === Number(event.target.value));
+            if (choice) onMeeting(choice);
+          }}>{data.meetings.map(row => <option key={row.id} value={row.key}>
+            {row.round ? `R${String(row.round).padStart(2, "0")} · ` : ""}{row.name}
+          </option>)}</select>
+          <button className="icon-button" aria-label="Next round" disabled={roundIndex >= data.meetings.length - 1}
+            onClick={() => onMeeting(data.meetings[roundIndex + 1])}><ChevronRight size={17} /></button>
+        </div>
+      </Globe>
     </div>
     <div className={`schedule-main${local ? "" : " public-schedule"}`}>
       <aside className="weekend panel" aria-label="Selected weekend">
         <div className="event-heading">
           <div className="event-tags"><span>{meeting.round ? `Round ${String(meeting.round).padStart(2, "0")}` : "Weekend"}</span>
             <span className={`status ${selectedIsCurrent ? "highlight" : ""}`}>{statusLabel}</span></div>
-          <h2>{meeting.name}</h2>
+          <h2 className="event-title">
+            <span className="event-name">
+              {countryFlag && <span className="event-flag" aria-hidden="true">
+                <img key={countryFlag} src={`https://flagcdn.com/w80/${countryFlag.toLowerCase()}.png`} alt=""
+                  referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} />
+                <span>{flag(countryFlag)}</span>
+              </span>}
+              <span>{meeting.name}</span>
+            </span>
+            {outline && <svg key={meeting.circuitId} className="circuit-preview" viewBox="0 0 100 72" aria-hidden="true">
+              <path d={outline.path} />
+              <path className="circuit-preview-trace" d={outline.path} pathLength="100" />
+            </svg>}
+          </h2>
           <div className="event-location"><MapPin size={14} /> {[meeting.circuit, meeting.country].filter(Boolean).join(" · ") || "Circuit details unavailable"}</div>
           <div className="event-meta"><strong>{day(meeting.start, utc)} – {day(meeting.end, utc)}</strong>
             {meeting.lat !== null && meeting.lon !== null && <span>{meeting.lat.toFixed(3)}°, {meeting.lon.toFixed(3)}°</span>}
@@ -93,14 +113,13 @@ export function Schedule({ data, meeting, current, calendar, defaultOpening, ses
         <h3>{session ? `${sessionName(session.name)} results` : "Session results"}</h3>
         <div className="weekend-table">
           {session?.results.length ? <ol className="weekend-results">
-            {[...session.results].sort((a, b) => (a.position ?? Infinity) - (b.position ?? Infinity)).map(row => {
-              const driver = session.roster[row.driver_number] ?? data.drivers[row.driver_number];
-              return <li key={row.driver_number}><span>{row.position ?? "–"}</span>{driver?.full_name ?? `#${row.driver_number}`}</li>;
-            })}
+            {[...session.results].sort((a, b) => (a.position ?? Infinity) - (b.position ?? Infinity)).map(row =>
+              <li key={row.driver_number}><span className="result-position">{row.position ?? "–"}</span>
+                <DriverName data={data} number={row.driver_number} session={session} showTeam /></li>)}
           </ol> : <p className="muted">{session?.end && Date.parse(session.end) > Date.now() ? "Results pending." : "Results unavailable."}</p>}
         </div>
         <h3>{predictionSession ? `${sessionName(predictionSession.name)} prediction` : "Qualifying prediction"}</h3>
-        <Prediction key={predictionSession?.key} session={predictionSession} revision={revision}
+        <Prediction key={predictionSession?.key} session={predictionSession} teamColors={data.teams} revision={revision}
           showcase={data.showcase?.qualifying === predictionSession?.key} compact />
         <button onClick={onPrediction}>Prediction details <ArrowUpRight size={13} /></button>
         <p className="project-source">OpenF1 timing and classification with forecasts from Open-Meteo. <a href={`${repository}#project-goal`}>About the pipeline</a></p>

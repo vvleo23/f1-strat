@@ -45,6 +45,8 @@ export type Meeting = {
   country: string | null;
   countryCode: string | null;
   circuit: string | null;
+  circuitId?: string | null;
+  locationConflict?: boolean;
   location: string | null;
   start: string | null;
   end: string | null;
@@ -193,7 +195,13 @@ export function sessionName(name: string) {
   return name.replace(/^Practice ([123])$/, "FP$1").replace(/^Sprint Shootout$/, "Sprint Qualifying");
 }
 
+export function flagCode(code: string | null) {
+  const country = code?.trim().toUpperCase() ?? "";
+  const iso = ({ GBR: "GB", USA: "US", NED: "NL", MON: "MC", UAE: "AE", KSA: "SA", SGP: "SG", AUS: "AU", CHN: "CN", JPN: "JP", ITA: "IT", ESP: "ES", AUT: "AT", BEL: "BE", HUN: "HU", AZE: "AZ", CAN: "CA", MEX: "MX", BRA: "BR", QAT: "QA", BRN: "BH", BHR: "BH", MYS: "MY" } as Record<string, string>)[country] ?? country;
+  return /^[A-Z]{2}$/.test(iso) ? iso : null;
+}
+
 export function flag(code: string | null) {
-  const iso = ({ GBR: "GB", USA: "US", NED: "NL", MON: "MC", UAE: "AE", KSA: "SA", SGP: "SG", AUS: "AU", CHN: "CN", JPN: "JP", ITA: "IT", ESP: "ES", AUT: "AT", BEL: "BE", HUN: "HU", AZE: "AZ", CAN: "CA", MEX: "MX", BRA: "BR", QAT: "QA", BRN: "BH", BHR: "BH" } as Record<string, string>)[code ?? ""] ?? code;
-  return iso && /^[A-Z]{2}$/.test(iso) ? [...iso].map(value => String.fromCodePoint(127397 + value.charCodeAt(0))).join("") : "";
+  const iso = flagCode(code);
+  return iso ? [...iso].map(value => String.fromCodePoint(127397 + value.charCodeAt(0))).join("") : "";
 }

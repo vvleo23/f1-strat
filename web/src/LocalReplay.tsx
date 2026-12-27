@@ -3,11 +3,12 @@ import { Empty } from "./Analysis";
 import type { JobAction, Meeting, Season, Session } from "./data";
 import { local, request, time } from "./data";
 import { Replay } from "./Replay";
+import { TeamName } from "./TeamMark";
 
 type Clip = { key: string; driver: number; name: string; team: string | null; time: string; audio: boolean; transcript: string | null; sourceUrl?: string | null };
 
-function Archive({ session, focus, utc, revision }: {
-  session: Session; focus: number | undefined; utc: boolean; revision: number;
+function Archive({ session, teamColors, focus, utc, revision }: {
+  session: Session; teamColors: Season["teams"]; focus: number | undefined; utc: boolean; revision: number;
 }) {
   const [clips, setClips] = useState<Clip[]>([]);
   const [status, setStatus] = useState("Loading archived clips…");
@@ -42,6 +43,7 @@ function Archive({ session, focus, utc, revision }: {
     </div>
     {!clip ? <Empty text={clips.length ? "No clips match this filter." : status} /> :
       <div className="radio-archive-detail">
+        {clip.team && <TeamName name={clip.team} color={teamColors[clip.team]} />}
         {audioSource ? <audio controls preload="none" key={audioSource} src={audioSource} />
           : <p>Audio is unavailable for this clip.</p>}
         <h3>Automatic transcript</h3><p>{parts[page] ?? "No transcript available."}</p>
@@ -97,7 +99,7 @@ export function LocalReplay({ data, meeting, session, utc, busy, revision, onJob
       {local && !session.replay && <button disabled={busy || !session.canLoad} onClick={() => onJob?.("replay")}>Download replay data</button>}
     </div>
     {tab === "Post-session radio" && (local || session.radio
-      ? <Archive session={session} focus={focus} utc={utc} revision={revision} />
+      ? <Archive session={session} teamColors={data.teams} focus={focus} utc={utc} revision={revision} />
       : <Empty text="No radio recordings are available for this session." />)}
     {tab === "Recorded timing" && <Replay session={session} utc={utc} />}
     {tab === "Re-Live" && (session.replay

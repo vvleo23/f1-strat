@@ -3,6 +3,7 @@ import { Pause, Play, RotateCcw } from "lucide-react";
 import { DataTable, Empty, neutral } from "./Analysis";
 import type { Car, ReplayData, Session } from "./data";
 import { dash, request, time } from "./data";
+import { TeamMark } from "./TeamMark";
 
 type PositionedCar = [number, number, number, ...unknown[]];
 function positioned(car: Car): car is Car & PositionedCar {
@@ -77,6 +78,13 @@ export function Replay({ session, utc }: { session?: Session; utc: boolean }) {
   const laps = cars.flatMap(car => car[4] ?? []);
   const lap = laps.length ? Math.max(...laps) : null;
   const driverLabel = (number: number) => drivers.get(number)?.name_acronym ?? `#${number}`;
+  const driverWithTeam = (number: number) => {
+    const driver = drivers.get(number);
+    const team = session.roster[number]?.team_name;
+    const paint = trackColor(driver?.team_colour);
+    return <span className="competitor">{team ? <TeamMark name={team} color={paint} /> : <i style={{ background: paint }} />}
+      {driverLabel(number)}</span>;
+  };
   const stamp = new Intl.DateTimeFormat("en-GB", {
     hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: utc ? "UTC" : undefined,
   }).format(new Date(frame.time));
@@ -108,8 +116,7 @@ export function Replay({ session, utc }: { session?: Session; utc: boolean }) {
           <button key={tab} aria-pressed={tab === view} onClick={() => setView(tab)}>{tab}</button>)}</div>
         {view === "Timing" && <DataTable empty="No timing observations have been released." rows={cars.filter(car => car[3] !== null || car[4] !== null).map(car => ({
           key: car[0], cells: [
-            { label: "Pos", value: car[3] }, { label: "Driver", value: <span className="competitor">
-              <i style={{ background: trackColor(drivers.get(car[0])?.team_colour) }} />{driverLabel(car[0])}</span> },
+            { label: "Pos", value: car[3] }, { label: "Driver", value: driverWithTeam(car[0]) },
             { label: "Gap", value: car[5] }, { label: "Tyre", value: stints.findLast(row => row.driver_number === car[0])?.compound },
           ],
         }))} />}
@@ -118,7 +125,7 @@ export function Replay({ session, utc }: { session?: Session; utc: boolean }) {
             { label: "Message", value: <span title={row.message ?? undefined}>{row.message}</span> }],
         }))} />}
         {view === "Pit stops" && <DataTable empty="No pit stops have been released." rows={[...pits].reverse().map((row, index) => ({
-          key: `${row.release}:${index}`, cells: [{ label: "Driver", value: driverLabel(row.driver_number) },
+          key: `${row.release}:${index}`, cells: [{ label: "Driver", value: driverWithTeam(row.driver_number) },
             { label: "Lap", value: row.lap_number }, { label: "Stop", value: row.stop_duration_seconds == null ? dash : `${row.stop_duration_seconds.toFixed(2)} s` }],
         }))} />}
       </div>

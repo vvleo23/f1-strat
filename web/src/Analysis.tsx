@@ -1,15 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
-import { Flag, BarChart3, Trophy } from "lucide-react";
+import { ArrowDown, ArrowUp, Flag, BarChart3, ChevronDown, Trophy } from "lucide-react";
 import { dash, local, request, sessionName, time } from "./data";
 import type { FinalRange, Meeting, Season, Session, Standing } from "./data";
-import { constructorContributions, worldChampion } from "./championshipStandings";
+import { constructorContributions, driverStandingSummary, worldChampion } from "./championshipStandings";
 import { ConstructorPoints } from "./ConstructorPoints";
 import { qualifyingToFinish, summarizeQualifyingToFinish } from "./qualifyingToFinish";
-import { TeamMark } from "./TeamMark";
+import { TeamMark, TeamName } from "./TeamMark";
 
 type Column = { label: string; value: ReactNode };
-type Row = { key: string | number; cells: Column[]; champion?: boolean };
+type Row = { key: string | number; cells: Column[]; champion?: boolean; className?: string };
 type DriverProps = { data: Season; number: number; session?: Session; showTeam?: boolean };
 export const neutral = "#8895a4";
 
@@ -19,10 +19,6 @@ export function DriverName({ data, number, session, showTeam }: DriverProps) {
   return <span className="competitor">{showTeam ? team && <TeamMark name={team} color={data.teams[team]} />
     : <i style={{ backgroundColor: data.teams[driver?.team_name ?? ""] ?? neutral }} />}
     {driver?.full_name ?? `#${number}`}</span>;
-}
-
-export function TeamName({ data, name }: { data: Season; name: string }) {
-  return <span className="competitor"><TeamMark name={name} color={data.teams[name]} decorative />{name}</span>;
 }
 
 export function Empty({ text }: { text: string }) {
@@ -37,7 +33,7 @@ export function DataTable({ rows, empty, scrollLabel = "Table" }: {
       {rows.length ? <table>
         <thead><tr>{rows[0].cells.map(cell => <th key={cell.label} scope="col">{cell.label}</th>)}</tr></thead>
         <tbody>{rows.map(row =>
-          <tr key={row.key} className={row.champion ? "champion-row" : undefined}>
+          <tr key={row.key} className={row.champion ? "champion-row" : row.className}>
             {row.cells.map(cell => <td key={cell.label}>{cell.value ?? dash}</td>)}</tr>)}</tbody>
       </table> : <Empty text={empty} />}
     </div>
@@ -66,21 +62,27 @@ export function Results({ data, meeting, session, utc, onMeeting, onSession }: {
   const withQuali = !withGrid && session?.name === "Race" && qualiRanks.size > 0;
   const roster = (number: number) => session?.roster[number] ?? data.drivers[number];
   const rows = [...session?.results ?? []].sort((a, b) => (a.position ?? Infinity) - (b.position ?? Infinity))
-    .filter(row => matches(query, roster(row.driver_number)?.full_name, roster(row.driver_number)?.team_name, row.driver_number)).map(row => ({
-    key: row.driver_number,
-    cells: cells({
-      Position: row.position,
-      Driver: <DriverName data={data} number={row.driver_number} session={session} />,
-      Team: roster(row.driver_number)?.team_name && <TeamName data={data} name={roster(row.driver_number).team_name!} />,
-      ...(withGrid ? { Grid: grid.get(row.driver_number), Change: positionChange(grid.get(row.driver_number), row.position, row.dns || row.dsq) } : {}),
-      ...(withQuali ? { Qualifying: qualiRanks.get(row.driver_number), Change: positionChange(qualiRanks.get(row.driver_number), row.position, row.dns || row.dsq) } : {}),
-      [qualifying ? "Time" : "Time / gap"]: qualifying
-        ? formatQualifying(row.duration_raw)
-        : row.gap_to_leader_raw ?? row.duration_raw,
-      ...(qualifying ? {} : { Points: row.points }),
-      Status: row.dsq ? "DSQ" : row.dns ? "DNS" : row.dnf ? "DNF" : dash,
-    }),
-  }));
+    .filter(row => matches(query, roster(row.driver_number)?.full_name, roster(row.driver_number)?.team_name, row.driver_number))
+    .map(row => {
+      const team = roster(row.driver_number)?.team_name;
+      const start = withGrid ? grid.get(row.driver_number) : qualiRanks.get(row.driver_number);
+      const gain = positionGain(start, row.position, row.dns || row.dsq);
+      return {
+        key: row.driver_number,
+        cells: cells({
+          Position: row.position,
+          Driver: <DriverName data={data} number={row.driver_number} session={session} />,
+          Team: team && <TeamName name={team} color={data.teams[team]} />,
+          ...(withGrid || withQuali ? { [withGrid ? "Grid" : "Qualifying"]: start, Change: gain === null ? null :
+            <span className={gain > 0 ? "standing-increase" : gain < 0 ? "standing-decrease" : undefined}>{signedChange(-gain)}</span> } : {}),
+          [qualifying ? "Time" : "Time / gap"]: qualifying
+            ? formatQualifying(row.duration_raw)
+            : row.gap_to_leader_raw ?? row.duration_raw,
+          ...(qualifying ? {} : { Points: row.points }),
+          Status: row.dsq ? "DSQ" : row.dns ? "DNS" : row.dnf ? "DNF" : dash,
+        }),
+      };
+    });
   return <>
     <div className="view-toolbar">
       <label>Weekend<select className="selection-control" value={meeting?.key ?? ""} onChange={event => {
@@ -98,10 +100,9 @@ export function Results({ data, meeting, session, utc, onMeeting, onSession }: {
   </>;
 }
 
-function positionChange(grid: number | null | undefined, finish: number | null, excluded: boolean | null) {
+function positionGain(grid: number | null | undefined, finish: number | null, excluded: boolean | null) {
   if (!grid || !finish || excluded) return null;
-  const change = grid - finish;
-  return change > 0 ? "+" + change : String(change);
+  return grid - finish;
 }
 
 function formatQualifying(raw: string | null) {
@@ -129,6 +130,20 @@ function standingName(data: Season, row: Standing) {
   return row.driver_number === undefined ? row.team_name ?? dash : data.drivers[row.driver_number]?.full_name ?? `#${row.driver_number}`;
 }
 
+const signedPoints = new Intl.NumberFormat("en", { maximumFractionDigits: 2, signDisplay: "exceptZero" });
+const deltaClass = (change: number) => `standing-delta${change > 0 ? " standing-increase" : change < 0 ? " standing-decrease" : ""}`;
+
+function StandingPosition({ rank, change }: { rank: number; change?: number | null }) {
+  if (change == null) return rank;
+  const label = change === 0 ? "Position unchanged since the previous weekend" :
+    `${Math.abs(change)} ${Math.abs(change) === 1 ? "place" : "places"} ${change > 0 ? "gained" : "lost"} since the previous weekend`;
+  return <span className="standing-entry">{rank}<span className={deltaClass(change)} title={label}>
+    <span className="visually-hidden">{label}</span>
+    {change > 0 ? <ArrowUp size={13} aria-hidden="true" /> : change < 0 ? <ArrowDown size={13} aria-hidden="true" /> : null}
+    <span aria-hidden="true">{change === 0 ? dash : Math.abs(change)}</span>
+  </span></span>;
+}
+
 export function Standings({ data, drivers }: { data: Season; drivers: boolean }) {
   const [tab, setTab] = useState("Standings");
   const [query, setQuery] = useState("");
@@ -139,6 +154,7 @@ export function Standings({ data, drivers }: { data: Season; drivers: boolean })
   const eligible = data.meetings.flatMap(meeting => meeting.sessions.map(session => ({ session, meeting })));
   const source = eligible.find(row => row.session.id === rows[0]?.session_id);
   const champion = tab === "Standings" ? worldChampion(data, rows, ranges) : undefined;
+  const driverSummary = drivers && tab === "Standings" && source ? driverStandingSummary(data, source) : undefined;
   const contributions = !drivers && tab === "Standings" && source ? constructorContributions(data, source.session) : undefined;
   return <>
     <div className="view-toolbar"><Segments values={["Standings", "Progression", "Final ranges"]}
@@ -153,21 +169,26 @@ export function Standings({ data, drivers }: { data: Season; drivers: boolean })
       const number = row.driver_number;
       const team = row.team_name ?? "";
       const driverTeam = number === undefined ? undefined : (source?.session.roster[number] ?? data.drivers[number])?.team_name;
+      const summary = number === undefined ? undefined : driverSummary?.get(number);
       const shares = contributions?.teams.get(team);
       return {
         key: number ?? row.team_name ?? row.position_current,
         champion: row === champion,
-        cells: cells({ Position: row.position_current,
+        cells: cells({ Position: drivers ? <StandingPosition rank={row.position_current} change={summary?.positionChange} /> : row.position_current,
           ...(drivers ? { "No.": number } : {}),
           [drivers ? "Driver" : "Constructor"]: <span className="standing-entry">
-            {number === undefined ? <TeamName data={data} name={standingName(data, row)} />
+            {number === undefined ? row.team_name && <TeamName name={row.team_name} color={data.teams[row.team_name]} />
               : <DriverName data={data} number={number} session={source?.session} />}
             {row === champion && <span className="champion-badge"><Trophy size={12} aria-hidden="true" />World champion</span>}
           </span>,
-          ...(drivers ? { Team: driverTeam && <TeamName data={data} name={driverTeam} /> } : {}),
-          Points: <strong>{row.points_current ?? dash}</strong>,
+          ...(drivers ? { Team: driverTeam && <TeamName name={driverTeam} color={data.teams[driverTeam]} />,
+            "GP starts": summary?.partialStarts && summary.starts !== null
+              ? <span title="Verified Grand Prix starts with incomplete race data">≥{summary.starts}</span> : summary?.starts } : {}),
+          Points: summary?.pointsChange != null ? <span className="standing-entry"><strong>{row.points_current}</strong>
+            <span className={deltaClass(summary.pointsChange)} title="Change in championship points this weekend">
+              {signedPoints.format(summary.pointsChange)}</span></span> : <strong>{row.points_current ?? dash}</strong>,
           ...(!drivers ? { "Driver points": shares && contributions
-            ? <ConstructorPoints team={team} drivers={shares} official={row.points_current} partial={contributions.partial} /> : dash } : {}),
+            ? <ConstructorPoints team={team} teamColor={data.teams[team]} drivers={shares} official={row.points_current} partial={contributions.partial} /> : dash } : {}),
         }),
       };
     })} empty={query.trim() ? "No matching standings." : "No verified standings snapshot is available."} />}
@@ -187,7 +208,8 @@ function Progression({ data, history }: { data: Season; history: Standing[] }) {
   const yMax = Math.max(2, ...history.map(row => row.position_current));
   const xMax = Math.max(2, ...history.map(row => rounds.get(row.session_id) ?? 0));
   const series = Map.groupBy(history, row => row.driver_number ?? row.team_name ?? "");
-  return <div className="progression">
+  const teams = [...series.keys()].filter((key): key is string => typeof key === "string" && !!key).sort();
+  return <><div className="progression">
     <div className="progression-axis" aria-hidden="true">{Array.from({ length: yMax }, (_, i) =>
       (i === 0 || (i + 1) % (yMax > 12 ? 5 : 2) === 0 || i === yMax - 1) &&
         <span key={i} style={{ top: `${(28 + i * 292 / (yMax - 1)) / 365 * 100}%` }}>P{i + 1}</span>)}
@@ -213,7 +235,10 @@ function Progression({ data, history }: { data: Season; history: Standing[] }) {
       })}
     </svg></div>
     <span className="progression-caption">Round · Rank after each recorded Grand Prix</span>
-  </div>;
+  </div>{teams.length > 0 && <ul className="progression-teams" aria-label="Constructor chart legend" tabIndex={0}>
+    {teams.map(name => <li key={name}><span className="chart-team-color" style={{ backgroundColor: data.teams[name] ?? neutral }} />
+      <TeamName name={name} color={data.teams[name]} /></li>)}
+  </ul>}</>;
 }
 
 function Ranges({ data, ranges }: { data: Season; ranges: FinalRange[] }) {
@@ -222,7 +247,7 @@ function Ranges({ data, ranges }: { data: Season; ranges: FinalRange[] }) {
   return <DataTable rows={ranges.map(row => {
     const identity = "driver_number" in row
       ? { key: row.driver_number, team: data.drivers[row.driver_number]?.team_name, cells: { "No.": row.driver_number, Driver: <DriverName data={data} number={row.driver_number} /> } }
-      : { key: row.team_name, team: row.team_name, cells: { Constructor: <TeamName data={data} name={row.team_name} /> } };
+      : { key: row.team_name, team: row.team_name, cells: { Constructor: <TeamName name={row.team_name} color={data.teams[row.team_name]} /> } };
     return {
       key: identity.key, cells: cells({
         ...identity.cells,
@@ -249,8 +274,8 @@ export function DriverStats({ data }: { data: Season }) {
     const changes = data.meetings.flatMap(meeting => meeting.sessions.filter(session => session.name === "Race").flatMap(session =>
       (session.grid ?? []).flatMap(grid => {
         const row = session.results.find(result => result.driver_number === grid.driver_number);
-        const change = row && positionChange(grid.grid_position, row.position, row.dns || row.dsq);
-        return change != null ? [{ meeting, session, row, grid, change: Number(change) }] : [];
+        const change = row && positionGain(grid.grid_position, row.position, row.dns || row.dsq);
+        return change != null ? [{ meeting, session, row, grid, change }] : [];
       }))).filter(row => direction === "Gained" ? row.change > 0 : row.change < 0)
       .sort((a, b) => direction === "Gained" ? b.change - a.change : a.change - b.change);
     return <>
@@ -268,7 +293,7 @@ export function DriverStats({ data }: { data: Season }) {
   const byDriver = Map.groupBy(sessions.flatMap(session => session.results), row => row.driver_number);
   const rows = [...byDriver].map(([number, results]) => {
     const positions = results.flatMap(row => row.position !== null && !row.dsq && !row.dns ? [row.position] : []);
-    return { number, starts: results.filter(row => row.dns === false).length, positions,
+    return { number, team: data.drivers[number]?.team_name, starts: results.filter(row => row.dns === false).length, positions,
       wins: positions.filter(position => position === 1).length,
       podiums: positions.filter(position => position <= 3).length,
       verifiedStarts: results.every(row => row.dns !== null) };
@@ -278,7 +303,7 @@ export function DriverStats({ data }: { data: Season }) {
       <span className="toolbar-note">Grand Prix results · {sessions.length} recorded rounds</span></div>
     <DataTable rows={rows.map(row => ({
       key: row.number, cells: cells({ Driver: <DriverName data={data} number={row.number} />,
-        Team: data.drivers[row.number]?.team_name, Starts: row.verifiedStarts ? row.starts : null,
+        Team: row.team && <TeamName name={row.team} color={data.teams[row.team]} />, Starts: row.verifiedStarts ? row.starts : null,
         Wins: row.positions.length ? row.wins : null, Podiums: row.positions.length ? row.podiums : null,
         "Best finish": row.positions.length ? `P${Math.min(...row.positions)}` : null,
       }),
@@ -340,6 +365,7 @@ export function HeadToHead({ data }: { data: Season }) {
   const [format, setFormat] = useState("Combined");
   const [selected, setSelected] = useState("");
   const [query, setQuery] = useState("");
+  const [expandedTeams, setExpandedTeams] = useState(() => new Map<string, boolean>());
   const pairs = new Map<string, { first: number; second: number; firstWins: number; secondWins: number; team: string; total: number }>();
   const pattern = kind === "Race" ? /^(race|sprint)$/i : /qualif|shootout/i;
   for (const meeting of data.meetings) for (const session of meeting.sessions) {
@@ -362,22 +388,41 @@ export function HeadToHead({ data }: { data: Season }) {
       pairs.set(key, pair);
     }
   }
+  const rankedPairs = [...pairs].sort(([, left], [, right]) => right.total - left.total
+    || left.team.localeCompare(right.team) || left.first - right.first || left.second - right.second);
+  const byTeam = Map.groupBy(rankedPairs, ([, row]) => row.team);
+  const matchesPair = ([, row]: (typeof rankedPairs)[number]) =>
+    matches(query, row.team, data.drivers[row.first]?.full_name, data.drivers[row.second]?.full_name);
+  const pairingRow = ([key, row]: (typeof rankedPairs)[number], constructor: ReactNode, className?: string): Row => ({
+    key,
+    className,
+    cells: cells({ Constructor: constructor, Driver: <DriverName data={data} number={row.first} />,
+      Score: <span className="versus" style={{ borderColor: data.teams[row.team] }}>{row.firstWins} <span>:</span> {row.secondWins}</span>,
+      Teammate: <DriverName data={data} number={row.second} />, Sessions: row.total,
+      ...(local || data.archive ? { Details: <button onClick={() => setSelected(key)}>Compare</button> } : {}),
+    }),
+  });
+  const rows = [...byTeam].flatMap(([team, [main, ...others]]) => {
+    const additional = others.filter(matchesPair);
+    if (!matchesPair(main) && !additional.length) return [];
+    const expanded = expandedTeams.get(team) ?? (additional.length > 0 && !matches(query, team));
+    const name = <TeamName name={team} color={data.teams[team]} />;
+    const constructor = additional.length ? <button type="button" className="pairing-toggle" aria-expanded={expanded}
+      aria-label={`Additional pairings for ${team}`} onClick={() => setExpandedTeams(current => new Map(current).set(team, !expanded))}>
+      <ChevronDown size={14} aria-hidden="true" />{name}</button> : <span className="pairing-team">{name}</span>;
+    return [pairingRow(main, constructor), ...(expanded ? additional.map(pair =>
+      pairingRow(pair, <span className="visually-hidden">{team}</span>, "pairing-detail")) : [])];
+  });
   return <>
     <div className="view-toolbar"><Segments values={["Race", "Qualifying"]} value={kind} setValue={setKind} />
       <label>Format<select value={format} onChange={event => setFormat(event.target.value)}><option>Combined</option><option>Grand Prix</option><option>Sprint</option></select></label>
       <label>Conditions<select value={condition} onChange={event => setCondition(event.target.value)}><option>Overall</option><option>Dry</option><option>Wet</option></select></label>
-      {!selected && <TableSearch value={query} onChange={setQuery} label="Find driver or team" />}</div>
+      {!selected && <TableSearch value={query} onChange={value => { setQuery(value); setExpandedTeams(new Map()); }}
+        label="Find driver or team" />}</div>
     {selected && pairs.has(selected) ? <TeammateDetails key={selected} data={data} pair={pairs.get(selected)!}
       kind={kind.toLowerCase()} format={format.toLowerCase().replace(" ", "-")} condition={condition} onBack={() => setSelected("")} />
-      : <DataTable key={`${kind}:${condition}:${format}:${query}`} scrollLabel="Teammate comparisons" rows={[...pairs.entries()]
-        .filter(([, row]) => matches(query, row.team, data.drivers[row.first]?.full_name, data.drivers[row.second]?.full_name))
-        .sort((a, b) => b[1].total - a[1].total).map(([key, row]) => ({
-      key, cells: cells({ Constructor: <TeamName data={data} name={row.team} />, Driver: <DriverName data={data} number={row.first} />,
-        Score: <span className="versus" style={{ borderColor: data.teams[row.team] }}>{row.firstWins} <span>:</span> {row.secondWins}</span>,
-        Teammate: <DriverName data={data} number={row.second} />, Sessions: row.total,
-        ...(local || data.archive ? { Details: <button onClick={() => setSelected(key)}>Compare</button> } : {}),
-      }),
-    }))} empty="No comparable teammate results are available for this selection." />}
+      : <DataTable key={`${kind}:${condition}:${format}:${query}`} scrollLabel="Teammate comparisons" rows={rows}
+        empty="No comparable teammate results are available for this selection." />}
   </>;
 }
 
@@ -401,7 +446,8 @@ function TeammateDetails({ data, pair, kind, format, condition, onBack }: {
     return () => controller.abort();
   }, [data.season, key, kind, format, pair.team, pair.first, pair.second]);
   return <>
-    <div className="view-toolbar"><button onClick={onBack}>Back to all teams</button></div>
+    <div className="view-toolbar"><button onClick={onBack}>Back to all teams</button>
+      <TeamName name={pair.team} color={data.teams[pair.team]} /></div>
     <DataTable key={condition} scrollLabel="Teammate metrics" empty={current ? current.message ?? "No teammate metrics are available." : "Reading teammate comparison…"} rows={(current?.rows ?? []).filter(row =>
       [row.first[condition], row.second[condition]].some(value => value && value !== dash)).map(row => ({
       key: row.metric, cells: cells({
@@ -410,6 +456,29 @@ function TeammateDetails({ data, pair, kind, format, condition, onBack }: {
       }),
     }))} />
   </>;
+}
+
+function TeamFilter({ teams, value, colors, onChange }: {
+  teams: string[]; value: string; colors: Season["teams"]; onChange: (team: string) => void;
+}) {
+  const menu = useRef<HTMLDetailsElement>(null);
+  const summary = useRef<HTMLElement>(null);
+  function close() {
+    if (menu.current) menu.current.open = false;
+    summary.current?.focus();
+  }
+  return <details className="team-filter" ref={menu} onBlur={event => {
+    if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+  }} onKeyDown={event => {
+    if (event.key === "Escape" && event.currentTarget.open) { event.preventDefault(); close(); }
+  }}>
+    <summary ref={summary} aria-label={`Team filter: ${value || "All teams"}`}>
+      {value ? <TeamName name={value} color={colors[value]} /> : "All teams"}<ChevronDown size={14} aria-hidden="true" />
+    </summary>
+    <div className="team-filter-options" role="group" aria-label="Team options">{["", ...teams].map(name =>
+      <button key={name} type="button" aria-pressed={name === value} onClick={() => { onChange(name); close(); }}>
+        {name ? <TeamName name={name} color={colors[name]} /> : "All teams"}</button>)}</div>
+  </details>;
 }
 
 export function PitStops({ data }: { data: Season }) {
@@ -427,9 +496,8 @@ export function PitStops({ data }: { data: Season }) {
   return <>
     <div className="view-toolbar"><label>Weekend<select className="selection-control" value={key} onChange={event => { setKey(Number(event.target.value)); setTeam(""); }}>
       <option value="0">All recorded rounds</option>{weekends.map(meeting => <option value={meeting.key} key={meeting.key}>{meeting.name}</option>)}
-    </select></label><label>Team<select value={team} onChange={event => setTeam(event.target.value)}>
-      <option value="">All teams</option>{teams.map(name => <option key={name}>{name}</option>)}
-    </select></label><TableSearch value={query} onChange={setQuery} label="Find driver" />
+    </select></label><TeamFilter teams={teams} value={team} colors={data.teams} onChange={setTeam} />
+    <TableSearch value={query} onChange={setQuery} label="Find driver" />
     <span className="toolbar-note">Stationary time · {weekends.length} recorded Grand Prix</span></div>
     <DataTable key={`${key}:${team}:${query}`} scrollLabel="Pit stops" rows={visible.map(({ meeting, session, pit, key, rank }) => ({
       key, cells: cells({ Rank: rank, Driver: <DriverName data={data} number={pit.driver_number} session={session} showTeam />,
