@@ -82,7 +82,7 @@ main { position: relative; display: grid; grid-template-rows: var(--header) minm
 .data-dot { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; display: inline-block; background: #767b89; }
 .data-dot.available { background: var(--green); box-shadow: 0 0 7px #63d7aa44; }
 .data-dot.partial, .data-dot.stale { background: var(--yellow); }
-.schedule { position: relative; isolation: isolate; display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; overflow: hidden; background: #070a13; }
+.schedule { position: relative; isolation: isolate; display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; overflow: hidden; background: #070a13; --flight-blue: #82d5f8; --upcoming-blue: #becde5; }
 .schedule::before {
   content: "";
   position: absolute;
@@ -101,12 +101,17 @@ main { position: relative; display: grid; grid-template-rows: var(--header) minm
 }
 .schedule-main { display: grid; grid-template-columns: minmax(0, 1fr) clamp(230px, 25vw, 325px); grid-template-rows: minmax(0, 1fr); align-items: center; position: relative; min-height: 0; padding: 91px 20px 10px; pointer-events: none; }
 .schedule-heading { position: absolute; top: 24px; left: 23px; pointer-events: none; }
+.schedule-title { display: flex; align-items: center; gap: 10px; }
+.schedule-title .flyover-button { pointer-events: auto; min-height: 38px; min-width: 38px; color: var(--flight-blue); background: #1b3448; border-color: #82d5f870; }
+.schedule-title .flyover-button:hover:enabled { background: #254760; border-color: var(--flight-blue); }
 .eyebrow { display: flex; gap: 8px; align-items: center; color: #c5c9d4; font-size: 10px; line-height: 1.3; font-weight: 700; text-transform: uppercase; letter-spacing: .16em; margin-bottom: 8px; }
 .eyebrow svg { color: #f67d85; }
 .globe-stage { position: absolute; inset: 0; pointer-events: none; }
 .globe { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
 .globe-zoom { position: absolute; left: 50%; bottom: 112px; transform: translateX(-50%); display: flex; gap: 6px; pointer-events: auto; }
 .globe-zoom button { background: #101623e8; }
+.globe-upcoming { position: absolute; left: calc(100% + 8px); top: 50%; transform: translateY(-50%); display: flex; align-items: center; gap: 5px; width: max-content; color: var(--upcoming-blue); font-size: 11px; pointer-events: none; }
+.globe-upcoming::before { content: ""; width: 9px; height: 9px; border: 1.5px solid currentColor; border-radius: 50%; }
 .globe:active { cursor: grabbing; }
 .globe:focus, .marker:focus { outline: none; }
 .globe-rim { stroke: #9dc7ed; stroke-opacity: .64; stroke-width: 1.5; filter: drop-shadow(0 0 18px #659ce2a0); pointer-events: all; }
@@ -116,9 +121,21 @@ main { position: relative; display: grid; grid-template-rows: var(--header) minm
 .marker { cursor: pointer; pointer-events: all; }
 .marker-hit { fill: transparent; }
 .marker-core { fill: #e26067; stroke: #ffe2e4; stroke-width: 1.1; }
-.marker.current .marker-core { fill: var(--yellow); stroke: white; }
+.marker.current .marker-core, .marker.chosen .marker-core { fill: var(--flight-blue); stroke: #e5f7ff; }
+.marker.visited .marker-core { stroke: var(--flight-blue); }
 .marker.chosen .marker-core, .marker:hover .marker-core, .marker:focus-visible .marker-core { stroke: white; stroke-width: 2; }
-.marker-ring { fill: #ffffff30; stroke: #fbd4d9; stroke-width: .8; }
+.marker.upcoming .marker-core { fill: none; stroke: var(--upcoming-blue); stroke-width: 1.6; }
+.marker.upcoming:focus-visible .marker-core, .marker.upcoming:hover .marker-core { stroke: #fff; stroke-width: 2; }
+.marker-ring, .marker-wave { fill: none; stroke: var(--flight-blue); stroke-width: 1.1; pointer-events: none; }
+.marker-wave { transform-box: fill-box; transform-origin: center; animation: globe-marker-wave 1850ms ease-out infinite; }
+.marker-wave.delayed { animation-delay: -925ms; }
+@keyframes globe-marker-wave { from { opacity: .8; transform: scale(1); } to { opacity: 0; transform: scale(2.4); } }
+.flyover-route { fill: none; stroke: var(--flight-blue); stroke-width: 1.35; stroke-linecap: round; stroke-dasharray: 3 5; pointer-events: none; }
+.flyover-route path { opacity: .45; }
+.flyover-route .flyover-active-leg { opacity: 1; stroke-width: 2; }
+.flyover-jet { fill: #d7efff; stroke: #0a1928; stroke-width: 2.6; stroke-linejoin: round; paint-order: stroke; pointer-events: none; }
+.flyover-jet-cockpit { stroke: #294e68; stroke-width: 1.25; }
+.flyover-jet-engines { stroke: #4b8db0; stroke-width: 1.6; }
 .weekend { grid-column: -2; grid-row: 1; display: grid; }
 .weekend, .weekend-details { min-width: 0; min-height: 0; max-height: 100%; overflow: auto; padding: 15px; backdrop-filter: blur(16px); pointer-events: auto; }
 .event-heading { display: grid; gap: 8px; min-width: 0; }
@@ -314,6 +331,7 @@ tbody tr.champion-row { background: linear-gradient(90deg, #edbe5724, #edbe570e)
   .season-control { gap: 4px; }
   .top-actions select, .timezone { padding-inline: 7px; }
   .schedule-heading .eyebrow { display: none; }
+  .schedule-title .flyover-button { min-width: 44px; min-height: 44px; }
   .top-actions { gap: 4px; }
   .page-title label { max-width: 50%; }
   .replay-title { flex-direction: column; align-items: stretch; }
@@ -325,4 +343,5 @@ tbody tr.champion-row { background: linear-gradient(90deg, #edbe5724, #edbe570e)
 }
 @media (prefers-reduced-motion: reduce) {
   * { scroll-behavior: auto !important; }
+  .marker-wave { display: none; }
 }

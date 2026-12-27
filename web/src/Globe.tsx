@@ -1,30 +1,34 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { geoDistance, geoGraticule10, geoOrthographic, geoPath } from "d3-geo";
-import { Minus, Plus } from "lucide-react";
+import { Globe2, Minus, Plane, Plus, Square } from "lucide-react";
 import { feature, mesh } from "topojson-client";
 import type { GeometryCollection, Topology } from "topojson-specification";
 import atlas from "world-atlas/countries-110m.json";
+import { flightStop, isScheduled, projectLeg } from "./calendarFlyover";
+import type { calendarFlyover } from "./calendarFlyover";
 import type { Meeting } from "./data";
+import { useGlobeFlight } from "./useGlobeFlight";
 
 const map = atlas as unknown as Topology<{ land: GeometryCollection; countries: GeometryCollection }>;
 const land = feature(map, map.objects.land);
 const borders = mesh(map, map.objects.countries, (left, right) => left !== right);
 const graticule = geoGraticule10();
 const maxZoom = 4;
-const coordinates = (meeting: Meeting): [number, number] | null =>
-  meeting.lon !== null && meeting.lat !== null
-    && Math.abs(meeting.lon) <= 180 && Math.abs(meeting.lat) <= 90
-    ? [meeting.lon, meeting.lat] : null;
-
-export function Globe({ meetings, selected, current, onSelect }: {
+export function Globe({ season, meetings, selected, current, calendar, defaultOpening, onSelect }: {
+  season: number;
   meetings: Meeting[];
   selected: Meeting;
   current: Meeting;
+  calendar: ReturnType<typeof calendarFlyover>;
+  defaultOpening: boolean;
   onSelect: (meeting: Meeting) => void;
 }) {
-  const [rotation, setRotation] = useState<[number, number]>(() => {
-    const place = coordinates(selected);
-    return place ? [-place[0], -place[1]] : [-10, -20];
+  const selectedStop = useMemo(() => flightStop(isScheduled(selected) ? selected : undefined), [selected]);
+  const openingFrom = useMemo(() => flightStop(defaultOpening ? calendar.openingFrom : undefined), [calendar.openingFrom, defaultOpening]);
+  const { frame, playing, play, stop, rotate } = useGlobeFlight(selectedStop, openingFrom);
+  const route = calendar.route.flatMap(meeting => {
+    const mapped = flightStop(meeting);
+    return mapped ? [mapped] : [];
   });
   const [zoom, setZoom] = useState(1);
   const [size, setSize] = useState({ width: 800, height: 640 });
@@ -32,7 +36,10 @@ export function Globe({ meetings, selected, current, onSelect }: {
   const gesture = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const touches = useRef(new Map<number, [number, number]>());
   const suppressClick = useRef(false);
-  const changeZoom = (factor: number) => setZoom(value => Math.max(1, Math.min(maxZoom, value * factor)));
+  const changeZoom = useCallback((factor: number) => {
+    stop();
+    setZoom(value => Math.max(1, Math.min(maxZoom, value * factor)));
+  }, [stop]);
   useEffect(() => {
     const element = svg.current!;
     const resize = new ResizeObserver(([entry]) => {
@@ -50,28 +57,44 @@ export function Globe({ meetings, selected, current, onSelect }: {
       resize.disconnect();
       element.removeEventListener("wheel", wheel);
     };
-  }, []);
-  useEffect(() => {
-    const place = coordinates(selected);
-    if (place) setRotation([-place[0], -place[1]]);
-  }, [selected.id, selected.lon, selected.lat]);
+  }, [changeZoom]);
   const { width, height } = size;
   const compact = width <= 740;
   const cx = width / 2;
   const cy = compact ? Math.min(height * .46, 112 + Math.min(width * .36, 166)) : height * .47;
-  const radius = Math.min(width * .44, height * .41, compact ? 158 : Infinity) * zoom;
-  const center: [number, number] = [-rotation[0], -rotation[1]];
-  const projection = geoOrthographic().scale(radius).translate([cx, cy]).rotate(rotation);
-  const path = geoPath(projection);
-  const move = (x: number, y: number) => setRotation(([lon, lat]) => [(lon + x) % 360, Math.max(-85, Math.min(85, lat + y))]);
-  const markers = meetings.filter(meeting => !["cancelled", "postponed"].includes(meeting.status)).sort((left, right) =>
-    Number(left.id === selected.id) - Number(right.id === selected.id));
+  const cameraZoom = frame.flight ? zoom + (frame.flight.zoom - zoom) * frame.flight.weight : zoom;
+  const radius = Math.min(width * .44, height * .41, compact ? 158 : Infinity) * cameraZoom;
+  const [lon, lat] = frame.center;
+  const projection = useMemo(() => geoOrthographic().scale(radius).translate([cx, cy]).rotate([-lon, -lat]), [radius, cx, cy, lon, lat]);
+  const [landPath, bordersPath, gridPath] = useMemo(() => {
+    const path = geoPath(projection);
+    return [path(land), path(borders), path(graticule)];
+  }, [projection]);
+  const origin: [number, number] = [cx, cy];
+  const visited = new Set(frame.trail.flatMap(leg => [leg.from.id, leg.to.id]));
+  const flight = frame.flight;
+  const active = flight && projectLeg(flight.leg, flight.progress, projection, frame.center, origin);
+  let jetTransform: string | undefined;
+  if (active && flight) {
+    const point = active.project(flight.progress);
+    if (point) {
+      const before = active.project(Math.max(0, flight.progress - .015)) ?? point;
+      const after = active.project(Math.min(1, flight.progress + .015)) ?? point;
+      const heading = Math.atan2(after[1] - before[1], after[0] - before[0]) * 180 / Math.PI;
+      jetTransform = `translate(${point[0]},${point[1]}) rotate(${heading}) scale(.8)`;
+    }
+  }
+  const chosenId = frame.reached ?? selected.id;
+  const markers = meetings.filter(isScheduled).flatMap(meeting => {
+    const mapped = flightStop(meeting);
+    return mapped ? [{ meeting, place: mapped.point }] : [];
+  }).sort((left, right) => Number(left.meeting.id === chosenId) - Number(right.meeting.id === chosenId));
   const endGesture = (pointer: number) => { touches.current.delete(pointer); gesture.current = null; };
   return <>
   <svg ref={svg} className="globe" viewBox={`0 0 ${width} ${height}`} role="group" aria-label="Interactive race globe"
     tabIndex={0} onKeyDown={event => {
       const step = { ArrowLeft: [-12, 0], ArrowRight: [12, 0], ArrowUp: [0, -12], ArrowDown: [0, 12] }[event.key];
-      if (step) { event.preventDefault(); move(step[0], step[1]); }
+      if (step) { event.preventDefault(); rotate(step[0], step[1]); }
     }}
     onPointerDown={event => {
       if (event.pointerType === "touch") {
@@ -105,7 +128,7 @@ export function Globe({ meetings, selected, current, onSelect }: {
       if (!drag.moved) event.currentTarget.setPointerCapture(event.pointerId);
       gesture.current = { x: event.clientX, y: event.clientY, moved: true };
       suppressClick.current = true;
-      move(dx * 0.45 / zoom, -dy * 0.45 / zoom);
+      rotate(dx * 0.45 / zoom, -dy * 0.45 / zoom);
     }} onPointerUp={event => endGesture(event.pointerId)} onPointerCancel={event => endGesture(event.pointerId)}
     onPointerLeave={event => endGesture(event.pointerId)}>
     <defs>
@@ -118,33 +141,61 @@ export function Globe({ meetings, selected, current, onSelect }: {
       </radialGradient>
     </defs>
     <circle className="globe-rim" cx={cx} cy={cy} r={radius} fill="url(#ocean)" />
-    <path d={path(land) ?? ""} fill="#50636a" stroke="#688088" strokeWidth=".55" />
-    <path d={path(borders) ?? ""} fill="none" stroke="#b3c5ca" strokeOpacity=".8" strokeWidth=".8" />
-    <path d={path(graticule) ?? ""} fill="none" stroke="#adbfcc" strokeOpacity=".17" strokeWidth=".55" />
+    <path d={landPath ?? ""} fill="#50636a" stroke="#688088" strokeWidth=".55" />
+    <path d={bordersPath ?? ""} fill="none" stroke="#b3c5ca" strokeOpacity=".8" strokeWidth=".8" />
+    <path d={gridPath ?? ""} fill="none" stroke="#adbfcc" strokeOpacity=".17" strokeWidth=".55" />
     <circle cx={cx} cy={cy} r={radius} fill="url(#shade)" pointerEvents="none" />
     {zoom > 1 && <circle className="globe-focus-ring" cx={cx} cy={cy} r={23} />}
-    {markers.map(meeting => {
-      const place = coordinates(meeting);
-      if (!place || geoDistance(center, place) >= Math.PI / 2) return null;
+    <g className="flyover-route" aria-hidden="true">
+      {frame.trail.map(leg => <path key={`${leg.from.id}:${leg.to.id}`}
+        d={projectLeg(leg, 1, projection, frame.center, origin).path} />)}
+      {active && <path className="flyover-active-leg" d={active.path} />}
+    </g>
+    {markers.map(({ meeting, place }) => {
+      if (geoDistance(frame.center, place) >= Math.PI / 2) return null;
       const [x, y] = projection(place)!;
       if (x < 0 || y < 0 || x > width || y > height) return null;
-      const chosen = meeting.id === selected.id;
-      return <g key={meeting.id} className={`marker ${chosen ? "chosen" : ""} ${meeting.id === current.id ? "current" : ""}`}
-        transform={`translate(${x},${y})`} role="button" aria-label={meeting.name} aria-pressed={chosen} tabIndex={0}
+      const chosen = meeting.id === chosenId;
+      const upcoming = calendar.upcoming.has(meeting.id);
+      return <g key={meeting.id} className={`marker${chosen ? " chosen" : ""}${meeting.id === current.id ? " current" : ""}${upcoming ? " upcoming" : ""}${visited.has(meeting.id) ? " visited" : ""}`}
+        transform={`translate(${x},${y})`} role="button" aria-label={meeting.name} aria-pressed={meeting.id === selected.id} tabIndex={0}
+        aria-description={upcoming ? "Upcoming weekend" : undefined}
         onClick={() => { if (!suppressClick.current) onSelect(meeting); }}
         onKeyDown={event => {
           if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onSelect(meeting); }
         }}>
         <title>{meeting.name}</title>
         <circle r={chosen ? 15 : 10} className="marker-hit" />
-        {chosen && <circle r="12" className="marker-ring" />}
+        {chosen && <>
+          <circle r="10" className="marker-wave" />
+          <circle r="10" className="marker-wave delayed" />
+          <circle r="10" className="marker-ring" />
+        </>}
         <circle r={chosen ? 6.5 : 4.5} className="marker-core" />
       </g>;
     })}
+    {jetTransform && <g className="flyover-jet" aria-hidden="true" transform={jetTransform}>
+      <path d="M13,0 Q10,-2.6 6,-2.6 H3 L-5,-12 H-8 L-4.5,-2.6 -8,-1.8 -11,-6.2 H-13 L-12,0 -13,6.2 H-11 L-8,1.8 -4.5,2.6 -8,12 H-5 L3,2.6 H6 Q10,2.6 13,0Z" />
+      <path className="flyover-jet-cockpit" d="M8,-1.05 V1.05" />
+      <path className="flyover-jet-engines" d="M-2,-4.5 H-4.7 M-2,4.5 H-4.7" />
+    </g>}
   </svg>
+  <div className="schedule-heading">
+    <p className="eyebrow"><Globe2 size={14} /> {season} season</p>
+    <div className="schedule-title">
+      <h1>Race calendar</h1>
+      <button className="icon-button flyover-button" type="button" disabled={!playing && route.length < 2}
+        aria-label={playing ? "Stop season flyover" : "Play season flyover"}
+        title={playing ? "Stop season flyover" : "Play season flyover"} onClick={() => {
+          if (playing) stop();
+          else play(route, current.id, () => { if (selected.id !== current.id) onSelect(current); });
+        }}>{playing ? <Square size={16} aria-hidden="true" /> : <Plane size={18} aria-hidden="true" />}</button>
+    </div>
+  </div>
   <div className="globe-zoom" role="group" aria-label="Globe zoom">
     <button className="icon-button" aria-label="Zoom out" disabled={zoom <= 1} onClick={() => changeZoom(1 / 1.35)}><Minus size={16} /></button>
     <button className="icon-button" aria-label="Zoom in" disabled={zoom >= maxZoom} onClick={() => changeZoom(1.35)}><Plus size={16} /></button>
+    {markers.some(({ meeting }) => calendar.upcoming.has(meeting.id)) && <span className="globe-upcoming">Upcoming weekend</span>}
   </div>
   </>;
 }

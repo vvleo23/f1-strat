@@ -5,6 +5,7 @@ import {
   Layers3, Menu, PlayCircle, RefreshCw, Timer, Trophy, Users, X, CloudSun, Gauge, ListChecks,
 } from "lucide-react";
 import { DriverStats, Empty, HeadToHead, PitStops, Results, Standings } from "./Analysis";
+import { calendarFlyover } from "./calendarFlyover";
 import { currentMeeting, currentSession, latestResult, local, replaySelection, request, sessionName } from "./data";
 import type { Job, JobAction, Meeting, Season, Session } from "./data";
 import { Replay } from "./Replay";
@@ -98,7 +99,8 @@ function App() {
     return () => controller.abort();
   }, [year, reload, pending]);
   const snapshot = data?.season === year ? data : undefined;
-  const current = currentMeeting(snapshot?.meetings ?? []);
+  const calendar = snapshot && route === "schedule" ? calendarFlyover(snapshot.meetings) : undefined;
+  const current = calendar?.current ?? currentMeeting(snapshot?.meetings ?? []);
   const selectedMeeting = snapshot?.meetings.find(row => row.key === location.meeting);
   const result = route === "results" && snapshot ? latestResult(selectedMeeting ? [selectedMeeting] : snapshot.meetings) : undefined;
   const meeting = selectedMeeting ?? result?.meeting ?? current;
@@ -215,8 +217,9 @@ function App() {
         </div>
       </header>
       {!snapshot && <Empty text={pending ? "Calendar not yet available." : error || "Loading the season snapshot…"} />}
-      {snapshot && route === "schedule" && (meeting && current
-        ? <Schedule data={snapshot} meeting={meeting} current={current} session={session} utc={utc} repository={repository}
+      {snapshot && route === "schedule" && (meeting && current && calendar
+        ? <Schedule key={snapshot.season} data={snapshot} meeting={meeting} current={current} session={session} utc={utc} repository={repository}
+          calendar={calendar} defaultOpening={!selectedMeeting}
           predictionSession={predictionSession} revision={reload}
           onMeeting={onMeeting} onSession={onSession} onResults={() => go({ route: "results", ...context })}
           onReplay={openReplay} busy={busy} onLocal={() => setHelp(true)}

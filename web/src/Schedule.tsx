@@ -1,12 +1,14 @@
 import { useEffect, useRef } from "react";
-import { ArrowUpRight, ChevronLeft, ChevronRight, Clock3, Download, Globe2, MapPin, Play } from "lucide-react";
+import { ArrowUpRight, ChevronLeft, ChevronRight, Clock3, Download, MapPin, Play } from "lucide-react";
+import type { calendarFlyover } from "./calendarFlyover";
 import { Globe } from "./Globe";
 import { day, flag, local, sessionName, time } from "./data";
 import type { JobAction, Meeting, Season, Session } from "./data";
 import { Prediction } from "./LocalAnalysis";
 
-export function Schedule({ data, meeting, current, session, utc, onMeeting, onSession, onResults, onReplay, onJob, busy, onLocal, onWeather, onPrediction, predictionSession, revision, repository }: {
+export function Schedule({ data, meeting, current, calendar, defaultOpening, session, utc, onMeeting, onSession, onResults, onReplay, onJob, busy, onLocal, onWeather, onPrediction, predictionSession, revision, repository }: {
   data: Season; meeting: Meeting; current: Meeting; session?: Session; utc: boolean;
+  calendar: ReturnType<typeof calendarFlyover>; defaultOpening: boolean;
   onMeeting: (meeting: Meeting) => void; onSession: (session: Session) => void;
   onResults: () => void; onReplay: () => void; onJob: (action: JobAction) => void; busy: boolean;
   onLocal: () => void;
@@ -24,7 +26,7 @@ export function Schedule({ data, meeting, current, session, utc, onMeeting, onSe
   const roundIndex = data.meetings.findIndex(row => row.id === meeting.id);
   const cancelled = meeting.status === "cancelled";
   const selectedIsCurrent = meeting.id === current.id && !!current.end && Date.parse(current.end) >= Date.now();
-  const statusLabel = cancelled ? "Cancelled" : selectedIsCurrent ? Date.parse(meeting.start ?? "") > Date.now() ? "Next round" : "Current round" : meeting.status;
+  const statusLabel = cancelled ? "Cancelled" : selectedIsCurrent ? calendar.upcoming.has(meeting.id) ? "Next round" : "Current round" : meeting.status;
   return <section className="schedule" aria-label="Season schedule">
     <div className="mobile-rounds">
       <button className="icon-button" aria-label="Previous round" disabled={roundIndex <= 0}
@@ -39,13 +41,10 @@ export function Schedule({ data, meeting, current, session, utc, onMeeting, onSe
         onClick={() => onMeeting(data.meetings[roundIndex + 1])}><ChevronRight size={17} /></button>
     </div>
     <div className="globe-stage">
-      <Globe meetings={data.meetings} selected={meeting} current={current} onSelect={onMeeting} />
+      <Globe season={data.season} meetings={data.meetings} selected={meeting} current={current} calendar={calendar}
+        defaultOpening={defaultOpening} onSelect={onMeeting} />
     </div>
     <div className={`schedule-main${local ? "" : " public-schedule"}`}>
-      <div className="schedule-heading">
-        <p className="eyebrow"><Globe2 size={14} /> {data.season} season</p>
-        <h1>Race calendar</h1>
-      </div>
       <aside className="weekend panel" aria-label="Selected weekend">
         <div className="event-heading">
           <div className="event-tags"><span>{meeting.round ? `Round ${String(meeting.round).padStart(2, "0")}` : "Weekend"}</span>
