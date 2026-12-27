@@ -2,9 +2,9 @@
 
 A Python data pipeline for Formula 1 race-weekend data, with a dashboard for loading, inspecting, and replaying sessions.
 
-[Open the dashboard](https://vvleo23.github.io/f1-strat/) · [Watch the dashboard demo](docs/media/dashboard-demo.mp4)
+[Open the dashboard](https://vvleo23.github.io/f1-strat/) · [Demo file (MP4)](docs/media/dashboard-demo.mp4)
 
-[![Race calendar and weekend results](docs/media/race-calendar.png)](docs/media/dashboard-demo.mp4)
+https://github.com/user-attachments/assets/f1ba93f4-42d7-45bf-b385-148234efebc4
 
 <details>
 <summary>Re-Live preview</summary>
@@ -25,33 +25,43 @@ The React dashboard uses manifest-backed views in two builds. The public dashboa
 
 The schedule uses a rotatable globe behind the round selector and weekend panels. Use the wheel, pinch gesture, or zoom buttons to change scale. On the public dashboard, results and the qualifying prediction sit to the left of the globe and the weekend schedule sits to the right on wide screens. Session times default to the device time zone. The header switches calendar and analysis times to UTC. Circuit markers use verified Wikidata coordinates. The calendar refresh fills missing reviewed coordinates even when session results are already available. The bundled Natural Earth base map is included via [world-atlas](https://github.com/topojson/world-atlas).
 
-Select the plane next to **Race calendar** to replay the route from the opener to the current or next weekend. Scheduled weekends with mapped circuits appear in session order. Short flights zoom in and long flights widen the view. Hollow markers show upcoming weekends. Between weekends, the default view flies from the previous circuit to the next until the first session day in the device time zone. Before the opener, from the first session day of a weekend, and after the finale, the default view opens directly on the selected circuit. Reduced-motion mode shows the route without camera animation.
+Select the plane next to **Race calendar** to replay the route from the opener to the current or next weekend. Scheduled weekends with mapped circuits appear in session order. Short flights zoom in and long flights widen the view. Hollow markers show upcoming weekends. Crosses mark cancelled and postponed weekends. Between weekends, the default view flies from the previous circuit to the next until the first session day in the device time zone. Before the opener, from the first session day of a weekend, and after the finale, the default view opens directly on the selected circuit. Reduced-motion mode shows the route without camera animation. The weekend panel shows the host country's flag. [Flagpedia flag images](https://flagpedia.net/download/api)
 
-Open Results from the sidebar to see the latest session with results in the selected season. Open Results from a weekend card to see its selected session. The classification is scrollable and keeps the column headers visible.
+The weekend panel shows an animated circuit outline beside the Grand Prix name when a layout is available for the selected circuit. Reduced-motion mode shows a static outline. The bundled outlines are simplified from [Tomislav Bacinger's F1 Circuits](https://github.com/bacinger/f1-circuits/tree/fda4a2f74728fa033c81ba8d3b628966a4a095d2) under the [MIT license](web/public/licenses/f1-circuits.txt).
 
-On phones, **Menu** opens the labeled navigation and the calendar provides a compact weekend selector. The standings progression opens at the latest rounds and keeps the rank scale visible when scrolling. Analysis tables scroll vertically and horizontally with fixed headers. Use **Edit eligible teams and drivers** to change the F1.5 selection. A checked entry is included in the scoring pool, subject to team exclusions for each session.
+Open Results from the sidebar to see the latest session with results in the selected season. Open Results from a weekend card to see its selected session. The classification is scrollable and keeps the column headers visible. **Change** subtracts grid position from finishing position, with gains in green, losses in red, and zero in the default text color. For a Grand Prix with no starting grid, the comparison uses qualifying position.
+
+On phones, **Menu** opens the labeled navigation and the weekend selector sits next to **Race calendar**. The standings progression opens at the latest rounds and keeps the rank scale visible when scrolling. Analysis tables scroll vertically and horizontally with fixed headers. Use **Edit eligible teams and drivers** to change the F1.5 selection. A checked entry is included in the scoring pool, subject to team exclusions for each session.
 
 <details>
 <summary>Team mark sources</summary>
 
-Team marks identify the constructors in results and filters. Wikimedia Commons records each file's rights information. Haas uses the emblem from the source logo. Teams without a bundled mark use their initials.
+Compact team marks accompany constructor names throughout the dashboard and identify drivers in pit stops, the calendar preview, and recorded timing. The 2026 grid has a mark for every team. Haas uses the emblem from the source logo. Unknown team names use their initials. Wikimedia Commons records rights information for the Wikimedia assets below.
 
-| Team | Source | File-page rights information |
+| Team | Source | Asset information |
 | --- | --- | --- |
-| Alpine | [Alpine F1 Team press-kit mark](https://commons.wikimedia.org/wiki/File:Alpine_F1_Team_Logo.svg) | PD-textlogo |
-| Aston Martin | [Aston Martin mark](https://commons.wikimedia.org/wiki/File:Astonmartinlogo.png) | CC0 |
+| Alpine | [Formula 1 team overview](https://www.formula1.com/en/teams/alpine) | Official team mark |
+| Aston Martin | [Formula 1 team overview](https://www.formula1.com/en/teams/aston-martin) | Official team mark |
 | Audi | [Audi rings](https://commons.wikimedia.org/wiki/File:Audi-Logo_2016.svg) | PD-textlogo |
-| Cadillac | [Cadillac crest](https://commons.wikimedia.org/wiki/File:Cadillac_Logo_2021.svg) | PD-textlogo |
+| Cadillac | [Formula 1 team overview](https://www.formula1.com/en/teams/cadillac) | Official team mark |
+| Ferrari | [Formula 1 team overview](https://www.formula1.com/en/teams/ferrari) | Official team mark |
 | Haas | [Haas F1 Team emblem](https://commons.wikimedia.org/wiki/File:Haas_F1_Team_Logo.svg) | PD-textlogo |
 | McLaren | [McLaren Speedmark](https://commons.wikimedia.org/wiki/File:McLaren_Speedmark_(white).svg) | PD-textlogo |
 | Mercedes | [Mercedes-Benz star](https://commons.wikimedia.org/wiki/File:Mercedes-Benz_Star_(1969-1986,_2025-).svg) | PD-textlogo |
-| Williams | [Williams 2026 mark](https://commons.wikimedia.org/wiki/File:Williams_F1_logo_2026.png) | CC0 |
+| Racing Bulls | [Formula 1 team overview](https://www.formula1.com/en/teams/racing-bulls) | Official team mark |
+| Red Bull Racing | [Formula 1 team overview](https://www.formula1.com/en/teams/red-bull-racing) | Official team mark |
+| Sauber | [Formula 1 2025 team mark](https://media.formula1.com/image/upload/c_lfill,w_96/q_auto/v1740000001/common/f1/2025/kicksauber/2025kicksauberlogowhite.webp) | Official team mark |
+| Williams | [Formula 1 team overview](https://www.formula1.com/en/teams/williams) | Official team mark |
 
 </details>
 
 Model-grid elevation describes the [Open-Meteo](https://open-meteo.com/) forecast cell. The 2026 Bahrain Grand Prix uses Malaysia as the host country for the Sepang coordinates and forecast. [Formula 1 host announcement](https://corp.formula1.com/formula-1-and-fia-confirm-that-malaysia-will-join-the-2026-calendar-as-host-venue-for-the-bahrain-grand-prix/)
 
 Driver and constructor standings show possible final positions when the scoring calendar and a verified standings snapshot are available. The standings highlight a confirmed or mathematically secured world title in gold, and driver standings include car numbers. Hover over or tap a constructor's points bar to see how its drivers contributed across Grands Prix and Sprints. Points are attributed to the driver's team in each session. The breakdown shows the share of recorded driver points and displays the official championship total separately when it differs.
+
+**Driver standings** counts verified Grand Prix starts up to the standings snapshot. A lower bound is shown when race data is incomplete. Points and position changes compare the current snapshot with the standings at the end of the previous weekend, so Sprint points are included. Complete weekend results provide the points gained when a previous points total is unavailable. Position changes require a previous rank for the driver.
+
+**Head-to-head** shows one row per constructor with its most frequently compared driver pairing for the selected filters. Expand the team row to see its other pairings. Searching for a driver also reveals matching alternate pairings.
 
 Recorded replay aligns OpenF1 location, position, lap-start, and gap samples backward against the playback clock. The archive uses source event timestamps for recorded timing. Supplemental observations require both event and availability timestamps at or before the playback time. The track is drawn from already revealed location samples. For programmatic playback, the local replay endpoint accepts an optional UTC `decision_time` to trim the response server-side.
 
