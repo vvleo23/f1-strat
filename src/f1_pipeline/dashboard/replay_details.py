@@ -92,6 +92,16 @@ def forecast_records(
     return rows
 
 
+def replay_weather_forecasts(frame: pd.DataFrame, start: pd.Timestamp, cutoff: pd.Timestamp) -> tuple[list[dict], list[dict]]:
+    if "availability_basis" not in frame:
+        return [], []
+    within_replay = frame.loc[frame["valid_time"].between(start.floor("h"), cutoff.ceil("h") + pd.Timedelta(hours=1))]
+    basis = within_replay["availability_basis"]
+    verified = within_replay.loc[basis.isin(("observed_capture", "provider_publication_timestamp"))]
+    historical = within_replay.loc[basis.eq("conservative_documented_latency")]
+    return forecast_records(verified, cutoff), forecast_records(historical, cutoff)
+
+
 def race_control_records(frame: pd.DataFrame) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for record in frame.to_dict(orient="records"):

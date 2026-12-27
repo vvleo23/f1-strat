@@ -15,7 +15,7 @@ from f1_pipeline.dashboard.read_models import (
 )
 from f1_pipeline.dashboard.season_archive import backfill, scoring_result_available, validate_archive, verify_export, write_extras
 from f1_pipeline.dashboard.season_media import (
-    JOB_ERRORS, capture_forecast, may_attempt, next_attempt, publish_prediction, publish_radio,
+    JOB_ERRORS, capture_forecast, import_replay_seed, may_attempt, next_attempt, publish_prediction, publish_radio,
     publish_replay, read_json, record_job, remove_radio_exports,
 )
 from f1_pipeline.dashboard.web_data import season_payload
@@ -240,6 +240,7 @@ def restore_archive_seed(output: Path, archive: Path) -> None:
 
 def update_season(
     season: int, output: Path, *, radio: bool = False, retry: bool = False, refresh_calendar: bool = True,
+    replay_seed: Path | None = None,
 ) -> bool:
     path = output / f"season/{season}.json"
     previous = read_json(path, {})
@@ -316,6 +317,7 @@ def update_season(
             ))
 
     calendar_sessions = _sessions(calendar)
+    seeded = replay_seed is not None and import_replay_seed(output, replay_seed, [row["key"] for _, row in completed])
     selected_core: list[int] = []
 
     def select_core(catalog: SeasonCatalog, cutoff: pd.Timestamp) -> dict[int, list[int]]:
@@ -442,7 +444,7 @@ def update_season(
             for identity, row in jobs.items():
                 if activity["jobs"].get(identity) != row:
                     stream.write(f"- {row['kind']} · {row['name']} · {row['status']}\n")
-    return changed or jobs != activity["jobs"]
+    return changed or seeded or jobs != activity["jobs"]
 
 
 def next_pipeline_wake(output: Path, now: pd.Timestamp, *, radio: bool) -> pd.Timestamp | None:
@@ -583,6 +585,7 @@ def main() -> None:
     parser.add_argument("--cached-calendar", action="store_true")
     parser.add_argument("--clock", type=Path)
     parser.add_argument("--archive-seed", type=Path)
+    parser.add_argument("--replay-seed", type=Path)
     args = parser.parse_args()
     if args.verify:
         verify_pages_export(args.export)
@@ -593,9 +596,11 @@ def main() -> None:
     if args.archive_seed is not None:
         restore_archive_seed(args.export, args.archive_seed)
     removed = not args.radio and remove_radio_exports(args.export)
-    changed = update_season(selected, args.export, radio=args.radio, retry=args.retry, refresh_calendar=not args.cached_calendar)
+    changed = update_season(selected, args.export, radio=args.radio, retry=args.retry,
+                            refresh_calendar=not args.cached_calendar, replay_seed=args.replay_seed)
     if args.season is None and (not changed or not args.cached_calendar) and (args.export / f"season/{active - 1}.json").is_file():
-        changed = update_season(active - 1, args.export, radio=args.radio, refresh_calendar=not args.cached_calendar) or changed
+        changed = update_season(active - 1, args.export, radio=args.radio, refresh_calendar=not args.cached_calendar,
+                                replay_seed=args.replay_seed) or changed
     changed = update_index(args.export, pd.Timestamp.now(tz="UTC"), selected) or changed or removed or args.archive_seed is not None
     if args.clock is not None:
         due = next_pipeline_wake(args.export, pd.Timestamp.now(tz="UTC"), radio=args.radio)

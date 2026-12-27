@@ -9,7 +9,7 @@ import pandas as pd
 
 from f1_pipeline.analysis.qualifying_prediction import QualifyingPredictionError, build_qualifying_prediction
 from f1_pipeline.dashboard.read_models import DashboardDataError, MANIFEST_DIR, load_forecast
-from f1_pipeline.dashboard.replay_details import forecast_records
+from f1_pipeline.dashboard.replay_details import forecast_records, replay_weather_forecasts
 from f1_pipeline.dashboard.web_extras import prediction_payload, radio_archive, radio_audio
 from f1_pipeline.dashboard.web_re_live import re_live_payload, replay_document
 from f1_pipeline.dashboard.web_replay import replay_payload
@@ -189,15 +189,28 @@ def remove_radio_exports(output: Path) -> bool:
     return True
 
 
-def publish_replay(output: Path, season: int, meeting: dict, session: dict, *, radio: bool) -> bool:
+def publish_replay(
+    output: Path, season: int, meeting: dict, session: dict, *, radio: bool, local_forecasts: bool = False,
+) -> bool:
     key = session["key"]
     racing = session["name"].casefold() in {"race", "sprint"}
     recorded = replay_payload(key, manifest_dir=MANIFEST_DIR, include_forecast=False, require_positions=racing)
     relive = re_live_payload(season, meeting["key"], key, None, public=True, include_radio=radio)
     if not recorded["frames"] or not relive["frames"]:
         return False
+    relive["session_key"] = key
     rows = read_json(output / f"forecast/{key}.json", {"rows": []})["rows"]
-    relive["forecasts"] = [row for row in rows if pd.Timestamp(row["available_at"]) <= pd.Timestamp(relive["race_end"])]
+    cutoff = pd.Timestamp(relive["race_end"])
+    if local_forecasts:
+        try:
+            forecast = load_forecast(key, manifest_dir=MANIFEST_DIR)
+        except DashboardDataError:
+            forecast = pd.DataFrame()
+        verified, historical = replay_weather_forecasts(forecast, pd.Timestamp(relive["race_start"]), cutoff)
+        rows.extend(verified)
+        if historical:
+            relive["historical_forecasts"] = historical
+    relive["forecasts"] = [row for row in rows if pd.Timestamp(row["available_at"]) <= cutoff]
     recorded["events"]["forecast"] = [
         {"release": row["available_at"], "valid_time": row["valid_time"], "temperature_2m": row["temperature"],
          "precipitation": row["precipitation"]}
@@ -208,6 +221,40 @@ def publish_replay(output: Path, season: int, meeting: dict, session: dict, *, r
         write_bytes(output / f"{mode}/{key}.json.gz", gzip.compress(content, mtime=0))
     write_bytes(output / f"re-live/{key}.html", replay_document(static_session=key, compressed=True).encode())
     return True
+
+
+def import_replay_seed(output: Path, seed: Path, keys: list[int]) -> bool:
+    changed = False
+    for key in keys:
+        paths = (Path(f"re-live/{key}.json.gz"), Path(f"replay/{key}.json.gz"))
+        document = output / f"re-live/{key}.html"
+        if not all((seed / path).is_file() for path in paths):
+            continue
+        encoded = [(seed / path).read_bytes() for path in paths]
+        relive, recorded = (json.loads(gzip.decompress(payload)) for payload in encoded)
+        if (
+            not relive.get("frames") or relive.get("session_key") != key
+            or not recorded.get("frames") or recorded.get("session") != key
+            or relive.get("team_radio") or relive.get("strategy_recommendations") or relive.get("strategy_evaluations")
+        ):
+            raise DashboardDataError(f"Invalid public replay import for session {key}.")
+        if document.is_file() and all((output / path).is_file() for path in paths):
+            historical = relive.get("historical_forecasts")
+            if not historical:
+                continue
+            path = output / paths[0]
+            published = json.loads(gzip.decompress(path.read_bytes()))
+            if published.get("historical_forecasts"):
+                continue
+            published["historical_forecasts"] = historical
+            content = json.dumps(published, allow_nan=False, separators=(",", ":")).encode()
+            write_bytes(path, gzip.compress(content, mtime=0))
+        else:
+            for path, payload in zip(paths, encoded):
+                write_bytes(output / path, payload)
+            write_bytes(document, replay_document(static_session=key, compressed=True).encode())
+        changed = True
+    return changed
 
 
 def refresh_replay_documents(output: Path) -> None:

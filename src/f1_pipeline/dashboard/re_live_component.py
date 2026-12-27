@@ -19,6 +19,7 @@ HTML = """
     <section class="weather-strip">
       <div class="weather-current"></div>
       <div class="forecast-grid"></div>
+      <label class="forecast-comparison" hidden><input class="forecast-archive" type="checkbox"> Archived Open-Meteo forecast <span>Historical model comparison · release time estimated</span></label>
       <div class="weather-attribution">
         Observations: <a href="https://openf1.org/" target="_blank" rel="noopener noreferrer">OpenF1</a> ·
         Forecasts: <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo.com</a> ·
@@ -105,6 +106,8 @@ button { font: inherit; }
 .event-detail { color: #9aa4b2; font-size: 12px; }
 .weather-strip { display: grid; grid-template-columns: 220px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; gap: 4px 8px; padding: 10px; min-width: 0; }
 .weather-attribution { grid-column: 1 / -1; color: #9aa4b2; font-size: 10px; line-height: 1.3; }
+.forecast-comparison:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; grid-column: 1 / -1; color: #a7ddff; font-size: 11px; }
+.forecast-comparison span { color: #9aa4b2; }
 .weather-attribution a { color: #8fd8ff; text-decoration: underline; }
 .weather-current, .forecast-tile { border: 1px solid #2a313c; border-radius: 9px; background: #151922; }
 .weather-current { padding: 10px 12px; }
@@ -228,7 +231,12 @@ export default function(component) {
   const events = Array.isArray(data.race_control) ? data.race_control.map(event => ({...event, time: Date.parse(event.event_time), visibleTime: Math.max(Date.parse(event.event_time), Number(event.available_at_ms))})).filter(event => Number.isFinite(event.time) && Number.isFinite(event.visibleTime)).sort((a, b) => a.visibleTime - b.visibleTime) : []
   const pits = Array.isArray(data.pits) ? data.pits.map(pit => ({...pit, entry: Date.parse(pit.entry_time), exit: Date.parse(pit.exit_time || pit.event_time), available: Date.parse(pit.available_at)})).filter(pit => Number.isFinite(pit.entry) && Number.isFinite(pit.exit) && pit.entry <= pit.exit).sort((a, b) => a.entry - b.entry) : []
   const observations = Array.isArray(data.weather_observations) ? data.weather_observations.map(row => ({...row, time: Date.parse(row.event_time), available: Date.parse(row.available_at || row.event_time)})).filter(row => Number.isFinite(row.time) && Number.isFinite(row.available)).sort((a, b) => a.time - b.time) : []
-  const forecasts = Array.isArray(data.forecasts) ? data.forecasts.map(row => ({...row, valid: Date.parse(row.valid_time), available: Date.parse(row.available_at), initialized: Date.parse(row.run_initialized_at), windSpeedMs: finite(row.wind_speed) ? Number(row.wind_speed) / 3.6 : null, rainValue: finite(row.rain) ? Number(row.rain) : finite(row.precipitation) ? Number(row.precipitation) : null})).filter(row => Number.isFinite(row.valid) && Number.isFinite(row.available)).sort((a, b) => a.valid - b.valid) : []
+  const parseForecasts = rows => Array.isArray(rows) ? rows.map(row => ({...row, valid: Date.parse(row.valid_time), available: Date.parse(row.available_at), initialized: Date.parse(row.run_initialized_at), windSpeedMs: finite(row.wind_speed) ? Number(row.wind_speed) / 3.6 : null, rainValue: finite(row.rain) ? Number(row.rain) : finite(row.precipitation) ? Number(row.precipitation) : null})).filter(row => Number.isFinite(row.valid) && Number.isFinite(row.available)).sort((a, b) => a.valid - b.valid) : []
+  const forecasts = parseForecasts(data.forecasts)
+  const historicalForecasts = parseForecasts(data.historical_forecasts)
+  const comparison = query('.forecast-archive')
+  query('.forecast-comparison').hidden = !historicalForecasts.length
+  comparison.onchange = () => renderWeather(currentTime)
   const strategies = Array.isArray(data.strategy_recommendations) ? data.strategy_recommendations.map(row => ({...row, time: Date.parse(row.decision_time)})).filter(row => Number.isFinite(row.time)).sort((a, b) => a.time - b.time) : []
   const strategyEvaluations = Array.isArray(data.strategy_evaluations) ? data.strategy_evaluations.map(row => ({...row, reveal: Date.parse(row.revealed_at)})).filter(row => Number.isFinite(row.reveal)).sort((a, b) => a.reveal - b.reveal) : []
   const tyreStints = new Map()
@@ -500,8 +508,8 @@ export default function(component) {
     return selected
   }
 
-  function forecastSnapshot(time) {
-    const candidates = forecasts.filter(row => row.available <= time)
+  function forecastSnapshot(time, rows) {
+    const candidates = rows.filter(row => row.available <= time)
     if (!candidates.length) return []
     const latest = candidates.reduce((best, row) => !best || row.available > best.available || row.available === best.available && row.initialized > best.initialized ? row : best, null)
     return candidates.filter(row => row.snapshot_id === latest.snapshot_id)
@@ -551,14 +559,16 @@ export default function(component) {
     const current = latestObservation(time)
     const rainfall = current && finite(current.rainfall) ? Number(current.rainfall) ? 'yes' : 'no' : 'Unavailable'
     query('.weather-current').innerHTML = current ? `<div class="weather-title">Current track weather</div><div class="weather-primary">${escapeHtml(weatherValue(current.air_temperature, 1, ' °C'))} air</div><div class="weather-secondary">Track ${escapeHtml(weatherValue(current.track_temperature, 1, ' °C'))} · Rain ${rainfall}<br>Wind ${escapeHtml(weatherValue(current.wind_speed, 1, ' m/s'))} · ${escapeHtml(weatherValue(current.wind_direction, 0, '°'))}</div>` : '<div class="weather-title">Current track weather</div><div class="weather-primary">Unavailable</div><div class="weather-secondary">No observation released at this replay time</div>'
-    const snapshot = forecastSnapshot(time)
+    const archive = comparison.checked
+    const snapshot = forecastSnapshot(time, archive ? historicalForecasts : forecasts)
     const offsets = [[0, 'Now'], [10, '+10 min'], [30, '+30 min'], [60, '+60 min']]
     query('.forecast-grid').innerHTML = offsets.map(([minutes, label]) => {
       const target = time + Number(minutes) * 60000
       const row = target <= sessionEnd ? interpolateForecast(snapshot, target) : null
-      if (!row) return `<div class="forecast-tile"><div class="tile-title">${label}</div><div class="tile-primary">Unavailable</div><div class="tile-secondary">No session-relevant forecast</div></div>`
+      const source = archive ? 'Archived · ' : ''
+      if (!row) return `<div class="forecast-tile"><div class="tile-title">${source}${label}</div><div class="tile-primary">Unavailable</div><div class="tile-secondary">No session-relevant forecast</div></div>`
       const note = row.interpolated ? ' · interpolated' : ''
-      return `<div class="forecast-tile"><div class="tile-title">${label} · ${escapeHtml(formatTime(row.valid, false))}${note}</div><div class="tile-primary">${escapeHtml(weatherValue(row.temperature, 1, ' °C'))}</div><div class="tile-secondary">Rain ${escapeHtml(weatherValue(row.rain, 1, ' mm'))}<br>Wind ${escapeHtml(weatherValue(row.wind_speed, 1, ' m/s'))} · ${escapeHtml(weatherValue(row.wind_direction, 0, '°'))}</div></div>`
+      return `<div class="forecast-tile"><div class="tile-title">${source}${label} · ${escapeHtml(formatTime(row.valid, false))}${note}</div><div class="tile-primary">${escapeHtml(weatherValue(row.temperature, 1, ' °C'))}</div><div class="tile-secondary">Rain ${escapeHtml(weatherValue(row.rain, 1, ' mm'))}<br>Wind ${escapeHtml(weatherValue(row.wind_speed, 1, ' m/s'))} · ${escapeHtml(weatherValue(row.wind_direction, 0, '°'))}</div></div>`
     }).join('')
   }
 

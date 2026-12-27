@@ -1,14 +1,55 @@
+import gzip
+import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import pandas as pd
 
-from f1_pipeline.dashboard.season_media import refresh_replay_documents
+from f1_pipeline.dashboard.replay_details import replay_weather_forecasts
+from f1_pipeline.dashboard.season_media import import_replay_seed, refresh_replay_documents
 from f1_pipeline.dashboard.web_replay import align, visible_events
 
 
 class WebReplayTest(unittest.TestCase):
+    def test_archived_weather_is_separate_from_verified_forecasts(self):
+        start = pd.Timestamp("2026-07-26T14:00:00Z")
+        cutoff = pd.Timestamp("2026-07-26T15:00:00Z")
+        frame = pd.DataFrame([
+            {"snapshot_id": "estimated", "available_at": start, "availability_basis": "conservative_documented_latency"},
+            {"snapshot_id": "released", "available_at": start, "availability_basis": "observed_capture"},
+            {"snapshot_id": "late", "available_at": pd.Timestamp("2026-07-26T15:01:00Z"), "availability_basis": "observed_capture"},
+        ]).assign(valid_time=cutoff)
+
+        verified, historical = replay_weather_forecasts(frame, start, cutoff)
+
+        self.assertEqual([row["snapshot_id"] for row in verified], ["released"])
+        self.assertEqual([row["snapshot_id"] for row in historical], ["estimated"])
+
+    def test_seed_adds_replay_and_can_enrich_an_existing_player(self):
+        with TemporaryDirectory() as work:
+            seed, output = Path(work) / "seed", Path(work) / "output"
+            for mode in ("re-live", "replay"):
+                (seed / mode).mkdir(parents=True)
+            relive = {"session_key": 1, "frames": [{}]}
+            recorded = {"session": 1, "frames": [{}]}
+            relive_path = Path("re-live/1.json.gz")
+            (seed / relive_path).write_bytes(gzip.compress(json.dumps(relive).encode()))
+            (seed / "replay/1.json.gz").write_bytes(gzip.compress(json.dumps(recorded).encode()))
+
+            self.assertTrue(import_replay_seed(output, seed, [1]))
+            self.assertFalse(import_replay_seed(output, seed, [1]))
+            self.assertTrue((output / "re-live/1.html").is_file())
+            published = {**relive, "team_radio": ["saved audio"], "forecasts": [{"temperature": 20}]}
+            (output / relive_path).write_bytes(gzip.compress(json.dumps(published).encode()))
+            archived = [{"temperature": 26}]
+            (seed / relive_path).write_bytes(gzip.compress(json.dumps({**relive, "historical_forecasts": archived}).encode()))
+
+            self.assertTrue(import_replay_seed(output, seed, [1]))
+            result = json.loads(gzip.decompress((output / relive_path).read_bytes()))
+            self.assertEqual(result, {**published, "historical_forecasts": archived})
+            self.assertEqual((output / "replay/1.json.gz").read_bytes(), (seed / "replay/1.json.gz").read_bytes())
+
     def test_existing_players_refresh_without_rewriting_archived_payloads(self):
         with TemporaryDirectory() as work:
             output = Path(work)

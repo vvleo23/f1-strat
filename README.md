@@ -59,6 +59,10 @@ The OpenF1 endpoint returned 1,416 team radio entries for 2026 when checked on 2
 
 Re-Live uses Circle of Doom, stored track geometry, position and tyre history, race control, observed weather, and the now, +10, +30 and +60 minute forecasts. The track animation interpolates between positions already released at the playback time, so moving markers can trail the replay clock by one keyframe interval. The Recorded timing tab provides the backward-aligned recording. Select a focus driver locally to load their saved race strategy or submit a calculation. Team radio has playback controls in Re-Live and a separate post-session archive with available audio and transcripts. On Pages, the post-session archive plays the original F1 Live Timing recording when the workflow cannot archive a copy. The Pages build refreshes the Re-Live player for existing archives using their saved data.
 
+In Re-Live, **Archived Open-Meteo forecast** compares the model archive with OpenF1 track observations for the same playback time. It is available for selected 2026 races, including Sepang and Zandvoort. The comparison labels estimated release times and keeps archived models separate from forecasts with verified availability.
+
+Prepare locally recorded sessions for Pages with `python -m f1_pipeline.dashboard.replay_seed --season 2026 --session 11731` with `src` on `PYTHONPATH`. Add the two reviewed `.json.gz` exports per session to `data/pages-replay-seed/re-live/` and `data/pages-replay-seed/replay/`. The Dashboard workflow imports these public exports alongside its existing checkpoint. It adds missing players and can attach the historical comparison to an existing replay. Raw data stays local.
+
 ### GitHub Pages
 
 1. Run **Dashboard → update** with `publish` off to validate the export. An explicit season retries incomplete jobs for that season. Use `backfill` with `2026` to validate the full 2026 results archive or `reuse` with the run ID of its approved export.

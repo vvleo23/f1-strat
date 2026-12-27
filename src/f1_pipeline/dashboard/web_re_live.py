@@ -12,7 +12,7 @@ from f1_pipeline.dashboard.read_models import (
 )
 from f1_pipeline.dashboard.re_live_component import CSS, HTML, JS
 from f1_pipeline.dashboard.replay_details import (
-    cut, forecast_records, pit_records, race_control_records, strategy_evaluations,
+    cut, pit_records, race_control_records, replay_weather_forecasts, strategy_evaluations,
     strategy_records, timestamp, weather_records,
 )
 from f1_pipeline.dashboard.replay_service import (
@@ -79,10 +79,14 @@ def re_live_payload(
     observations = cut(session_table(key, "weather", None), available_until)
     control = cut(session_table(key, "race_control", None), available_until)
     pits = cut(session_table(key, "pit", None), available_until)
-    try:
-        forecasts = forecast_records(load_forecast(key), available_until) if calculation_dir is None and not public else []
-    except DashboardDataError:
-        forecasts = []
+    forecasts, historical_forecasts = [], []
+    if calculation_dir is None and not public:
+        try:
+            forecasts, historical_forecasts = replay_weather_forecasts(
+                load_forecast(key), pd.Timestamp(base["race_start"]), available_until,
+            )
+        except DashboardDataError:
+            pass
     try:
         strategy = load_race_strategy(key, focus, manifest_dir=calculation_dir) if focus is not None and not public else None
     except DashboardDataError:
@@ -109,6 +113,7 @@ def re_live_payload(
         "session": {"name": session["session_name"], "start": timestamp(session["scheduled_start_utc"]), "end": available_until.isoformat()},
         "weather_observations": weather_records(observations),
         "forecasts": forecasts,
+        "historical_forecasts": historical_forecasts,
         "race_control": race_control_records(control),
         "pits": pit_records(pits),
         "pit_loss_source": loss.source_asset if loss and calculation_dir is None else None,

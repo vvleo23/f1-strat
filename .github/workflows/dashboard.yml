@@ -237,7 +237,7 @@ jobs:
           if [[ "$RADIO" == "true" ]]; then options+=(--radio); fi
           if [[ "$REFRESH_CALENDAR" != "true" ]]; then options+=(--cached-calendar); fi
           if [[ -f cache/season-seed/index.json ]]; then options+=(--archive-seed cache/season-seed); fi
-          python -m f1_pipeline.dashboard.season_update --export web/pages-dist/data --clock cache/season-jobs/clock.json "${options[@]}"
+          python -m f1_pipeline.dashboard.season_update --export web/pages-dist/data --clock cache/season-jobs/clock.json --replay-seed data/pages-replay-seed "${options[@]}"
       - name: Decide whether to publish a new snapshot
         id: publication
         env:
