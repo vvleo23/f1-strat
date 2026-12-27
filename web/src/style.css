@@ -110,8 +110,10 @@ main { position: relative; display: grid; grid-template-rows: var(--header) minm
 .eyebrow { display: flex; gap: 8px; align-items: center; color: #c5c9d4; font-size: 10px; line-height: 1.3; font-weight: 700; text-transform: uppercase; letter-spacing: .16em; margin-bottom: 8px; }
 .eyebrow svg { color: #f67d85; }
 .globe-stage { position: absolute; inset: 0; pointer-events: none; }
+.globe-frame { grid-column: 1; grid-row: 1; align-self: stretch; }
+.public-schedule .globe-frame { grid-column: 2; }
 .globe { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
-.globe-zoom { position: absolute; left: 50%; bottom: 112px; transform: translateX(-50%); display: flex; gap: 6px; pointer-events: auto; }
+.globe-zoom { position: absolute; bottom: 112px; transform: translateX(-50%); display: flex; gap: 6px; pointer-events: auto; }
 .globe-zoom button { background: #101623e8; }
 .globe-upcoming { position: absolute; left: calc(100% + 8px); top: 50%; transform: translateY(-50%); display: flex; align-items: center; gap: 5px; width: max-content; color: var(--upcoming-blue); font-size: 11px; pointer-events: none; }
 .globe-upcoming::before { content: ""; width: 9px; height: 9px; border: 1.5px solid currentColor; border-radius: 50%; }
@@ -123,6 +125,7 @@ main { position: relative; display: grid; grid-template-rows: var(--header) minm
 .globe:focus-visible .globe-focus-ring { visibility: visible; }
 .marker { cursor: pointer; pointer-events: all; }
 .marker-hit { fill: transparent; }
+.marker-leaders { stroke: #e4e6ed; stroke-opacity: .65; stroke-width: 1; pointer-events: none; }
 .marker-core { fill: #e26067; stroke: #ffe2e4; stroke-width: 1.1; }
 .marker.current .marker-core, .marker.chosen .marker-core { fill: var(--flight-blue); stroke: #e5f7ff; }
 .marker.visited .marker-core { stroke: var(--flight-blue); }
@@ -328,7 +331,7 @@ tbody tr.champion-row { background: linear-gradient(90deg, #edbe5724, #edbe570e)
   th, td { padding-inline: 7px; }
 }
 @media (max-width: 740px) {
-  .schedule { grid-template-rows: auto; align-content: start; overflow-y: auto; }
+  .schedule { grid-template-rows: auto; align-content: start; overflow-y: auto; --globe-controls-top: calc(44px + min(72vw, 350px)); }
   .calendar { display: none; }
   .schedule-heading { right: 12px; }
   .schedule-heading .eyebrow { display: none; }
@@ -344,7 +347,8 @@ tbody tr.champion-row { background: linear-gradient(90deg, #edbe5724, #edbe570e)
   }
   .weekend { grid-column: 1; }
   .weekend-details { grid-row: 2; }
-  .globe-zoom { top: calc(44px + min(72vw, 350px)); bottom: auto; }
+  .globe-frame, .public-schedule .globe-frame { grid-area: auto; position: absolute; inset: 64px 0 auto; height: calc(var(--globe-controls-top) - 64px); }
+  .globe-zoom { top: var(--globe-controls-top); bottom: auto; }
 }
 @media (max-height: 740px) {
   :root { --header: 49px; }

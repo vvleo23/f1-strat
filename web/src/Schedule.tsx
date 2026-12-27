@@ -21,6 +21,7 @@ export function Schedule({ data, meeting, current, calendar, defaultOpening, ses
   predictionSession?: Session; revision: number; repository: string;
 }) {
   const rail = useRef<HTMLDivElement>(null);
+  const mapFrame = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const list = rail.current;
     const card = list?.querySelector<HTMLButtonElement>('[aria-pressed="true"]');
@@ -36,7 +37,7 @@ export function Schedule({ data, meeting, current, calendar, defaultOpening, ses
   return <section className="schedule" aria-label="Season schedule">
     <div className="globe-stage">
       <Globe season={data.season} meetings={data.meetings} selected={meeting} current={current} calendar={calendar}
-        defaultOpening={defaultOpening} onSelect={onMeeting}>
+        defaultOpening={defaultOpening} onSelect={onMeeting} mapFrame={mapFrame}>
         <div className="mobile-rounds">
           <button className="icon-button" aria-label="Previous round" disabled={roundIndex <= 0}
             onClick={() => onMeeting(data.meetings[roundIndex - 1])}><ChevronLeft size={17} /></button>
@@ -52,6 +53,7 @@ export function Schedule({ data, meeting, current, calendar, defaultOpening, ses
       </Globe>
     </div>
     <div className={`schedule-main${local ? "" : " public-schedule"}`}>
+      <div className="globe-frame" ref={mapFrame} aria-hidden="true" />
       <aside className="weekend panel" aria-label="Selected weekend">
         <div className="event-heading">
           <div className="event-tags"><span>{meeting.round ? `Round ${String(meeting.round).padStart(2, "0")}` : "Weekend"}</span>

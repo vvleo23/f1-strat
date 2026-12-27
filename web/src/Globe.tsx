@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import { geoDistance, geoGraticule10, geoOrthographic, geoPath } from "d3-geo";
 import { Globe2, Minus, Plane, Plus, Square } from "lucide-react";
 import { feature, mesh } from "topojson-client";
@@ -15,7 +15,37 @@ const land = feature(map, map.objects.land);
 const borders = mesh(map, map.objects.countries, (left, right) => left !== right);
 const graticule = geoGraticule10();
 const maxZoom = 4;
-export function Globe({ season, meetings, selected, current, calendar, defaultOpening, onSelect, children }: {
+
+type MapBounds = { left: number; right: number; top: number; bottom: number };
+type ProjectedMarker = { meeting: Meeting; x: number; y: number };
+
+function spreadMarkers(markers: ProjectedMarker[], chosenId: string, bounds: MapBounds) {
+  const placed: (ProjectedMarker & { anchorX: number; anchorY: number })[] = [];
+  for (const marker of markers) {
+    const { x: anchorX, y: anchorY, meeting } = marker;
+    const isFree = (x: number, y: number) => placed.every(other =>
+      Math.hypot(x - other.x, y - other.y) >= (other.meeting.id === chosenId ? 17 : 13)
+    );
+    let position = marker;
+    if (!isFree(anchorX, anchorY)) {
+      search: for (const offset of [8, 16, 24, 32]) {
+        for (let step = 0; step < 12; step++) {
+          const angle = step * Math.PI / 6;
+          const x = anchorX + offset * Math.cos(angle);
+          const y = anchorY + offset * Math.sin(angle);
+          if (x >= bounds.left + 8 && x <= bounds.right - 8 && y >= bounds.top + 8 && y <= bounds.bottom - 8 && isFree(x, y)) {
+            position = { meeting, x, y };
+            break search;
+          }
+        }
+      }
+    }
+    placed.push({ ...position, anchorX, anchorY });
+  }
+  return placed.sort((left, right) => Number(left.meeting.id === chosenId) - Number(right.meeting.id === chosenId));
+}
+
+export function Globe({ season, meetings, selected, current, calendar, defaultOpening, onSelect, mapFrame, children }: {
   season: number;
   meetings: Meeting[];
   selected: Meeting;
@@ -23,6 +53,7 @@ export function Globe({ season, meetings, selected, current, calendar, defaultOp
   calendar: ReturnType<typeof calendarFlyover>;
   defaultOpening: boolean;
   onSelect: (meeting: Meeting) => void;
+  mapFrame: RefObject<HTMLDivElement | null>;
   children?: ReactNode;
 }) {
   const selectedStop = useMemo(() => flightStop(selected), [selected]);
@@ -33,7 +64,7 @@ export function Globe({ season, meetings, selected, current, calendar, defaultOp
     return mapped ? [mapped] : [];
   });
   const [zoom, setZoom] = useState(1);
-  const [size, setSize] = useState({ width: 800, height: 640 });
+  const [size, setSize] = useState<{ width: number; height: number; bounds?: MapBounds }>({ width: 800, height: 640 });
   const svg = useRef<SVGSVGElement>(null);
   const gesture = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const touches = useRef(new Map<number, [number, number]>());
@@ -44,11 +75,16 @@ export function Globe({ season, meetings, selected, current, calendar, defaultOp
   }, [stop]);
   useEffect(() => {
     const element = svg.current!;
-    const resize = new ResizeObserver(([entry]) => {
-      const { width, height } = entry.contentRect;
-      if (width > 0 && height > 0) setSize({ width, height });
+    const inner = mapFrame.current!;
+    const resize = new ResizeObserver(() => {
+      const { left, top, width, height } = element.getBoundingClientRect();
+      const box = inner.getBoundingClientRect();
+      if (width > 0 && height > 0) {
+        setSize({ width, height, bounds: { left: box.left - left, right: box.right - left, top: box.top - top, bottom: box.bottom - top } });
+      }
     });
     resize.observe(element);
+    resize.observe(inner);
     const wheel = (event: WheelEvent) => {
       if (event.ctrlKey || !event.deltaY) return;
       event.preventDefault();
@@ -59,14 +95,14 @@ export function Globe({ season, meetings, selected, current, calendar, defaultOp
       resize.disconnect();
       element.removeEventListener("wheel", wheel);
     };
-  }, [changeZoom]);
+  }, [changeZoom, mapFrame]);
   const { width, height } = size;
-  const compact = width <= 740;
-  const cx = width / 2;
-  const compactInset = window.innerWidth <= 740 ? 80 : 112;
-  const cy = compact ? Math.min(height * .46, compactInset + Math.min(width * .36, 166)) : height * .47;
+  const bounds = size.bounds ?? { left: 0, right: width, top: 0, bottom: height };
+  const cx = (bounds.left + bounds.right) / 2;
+  const cy = (bounds.top + bounds.bottom) / 2;
   const cameraZoom = frame.flight ? zoom + (frame.flight.zoom - zoom) * frame.flight.weight : zoom;
-  const radius = Math.min(width * .44, height * .41, compact ? 158 : Infinity) * cameraZoom;
+  const fit = Math.min((bounds.right - bounds.left) / 2, (bounds.bottom - bounds.top) / 2) - 16;
+  const radius = Math.max(1, Math.min(width * .44, height * .41, fit)) * cameraZoom;
   const [lon, lat] = frame.center;
   const projection = useMemo(() => geoOrthographic().scale(radius).translate([cx, cy]).rotate([-lon, -lat]), [radius, cx, cy, lon, lat]);
   const [landPath, bordersPath, gridPath] = useMemo(() => {
@@ -94,11 +130,12 @@ export function Globe({ season, meetings, selected, current, calendar, defaultOp
     const mapped = flightStop(meeting);
     return mapped ? [{ meeting, place: mapped.point }] : [];
   });
-  const visibleMarkers = markers.flatMap(({ meeting, place }) => {
+  const projectedMarkers = markers.flatMap(({ meeting, place }) => {
     if (geoDistance(frame.center, place) >= Math.PI / 2) return [];
     const [x, y] = projection(place)!;
     return x >= 0 && y >= 0 && x <= width && y <= height ? [{ meeting, x, y }] : [];
-  }).sort((left, right) => Number(left.meeting.id === chosenId) - Number(right.meeting.id === chosenId));
+  }).sort((left, right) => Number(right.meeting.id === chosenId) - Number(left.meeting.id === chosenId));
+  const visibleMarkers = spreadMarkers(projectedMarkers, chosenId, bounds);
   const endGesture = (pointer: number) => { touches.current.delete(pointer); gesture.current = null; };
   return <>
   <div className="schedule-heading">
@@ -174,6 +211,10 @@ export function Globe({ season, meetings, selected, current, calendar, defaultOp
         d={projectLeg(leg, 1, projection, frame.center, origin).path} />)}
       {active && <path className="flyover-active-leg" d={active.path} />}
     </g>
+    <g className="marker-leaders" aria-hidden="true">
+      {visibleMarkers.map(({ meeting, x, y, anchorX, anchorY }) => (x !== anchorX || y !== anchorY)
+        && <line key={meeting.id} x1={anchorX} y1={anchorY} x2={x} y2={y} />)}
+    </g>
     {visibleMarkers.map(({ meeting, x, y }) => {
       const chosen = meeting.id === chosenId;
       const upcoming = calendar.upcoming.has(meeting.id);
@@ -219,7 +260,7 @@ export function Globe({ season, meetings, selected, current, calendar, defaultOp
       <path className="flyover-jet-engines" d="M-2,-4.5 H-4.7 M-2,4.5 H-4.7" />
     </g>}
   </svg>
-  <div className="globe-zoom" role="group" aria-label="Globe zoom">
+  <div className="globe-zoom" role="group" aria-label="Globe zoom" style={{ left: cx }}>
     <button className="icon-button" aria-label="Zoom out" disabled={zoom <= 1} onClick={() => changeZoom(1 / 1.35)}><Minus size={16} /></button>
     <button className="icon-button" aria-label="Zoom in" disabled={zoom >= maxZoom} onClick={() => changeZoom(1.35)}><Plus size={16} /></button>
     {markers.some(({ meeting }) => calendar.upcoming.has(meeting.id)) && <span className="globe-upcoming">Upcoming weekend</span>}
